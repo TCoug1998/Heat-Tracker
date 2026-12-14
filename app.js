@@ -294,7 +294,7 @@ function drawLegends() {
   $$('[data-legend="temps"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur', css('--series-in')], ['Consigne', '', 1], ['Extérieur', css('--series-out')], ['Chauffe (min/h)', css('--series-heat') + 'aa', 'band']])));
   $$('[data-legend="total"]').forEach(el => (el.innerHTML = legendHtml([['Gaz', css('--series-heat') + 'aa', 'band'], ['Électricité', css('--series-elec') + 'bb', 'band'], ['Extérieur moy.', css('--series-out')]])));
   $$('[data-legend="elec"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur moy.', css('--series-in')], ['Extérieur moy.', css('--series-out')], ['Électricité (kWh)', css('--series-elec') + 'bb', 'band']])));
-  $$('[data-legend="conso"]').forEach(el => (el.innerHTML = legendHtml([['Mesuré GRDF', css('--series-heat') + 'aa', 'band'], ['Estimé', css('--series-heat') + '55', 'band'], ['Ext. moyenne', css('--series-out')]])));
+  $$('[data-legend="conso"]').forEach(el => (el.innerHTML = legendHtml([['Mesuré GRDF', css('--series-heat') + 'aa', 'band'], ['Estimé', css('--series-heat') + '55', 'band'], ['Intérieur moy.', css('--series-in')], ['Ext. moyenne', css('--series-out')]])));
   $$('[data-legend="daily"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur moy.', css('--series-in')], ['Consigne moy.', '', 1], ['Extérieur moy.', css('--series-out')], ['Chauffe (h)', css('--series-heat') + 'aa', 'band']])));
 }
 
@@ -537,8 +537,9 @@ function renderConso() {
     ['kWh par DJU', dju > 0 ? nf1.format(kwhDju / dju) : '–', `${nf0.format(dju)} DJU (base ${base})`],
   ].map(([l, v, s]) => `<div class="tile"><div class="label">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
 
-  const groups = new Map();
-  gdays.forEach(d => { const k = groupKey(d.date, S.group); const o = groups.get(k) || { h: 0, n: 0, ts: 0, tn: 0, mes: 0, est: 0 }; o.h += d.heat_h || 0; o.n++;
+  const groups = new Map(), inBy = new Map(S.daily.map(d => [d.date, d.t_in]));
+  gdays.forEach(d => { const k = groupKey(d.date, S.group); const o = groups.get(k) || { h: 0, n: 0, ts: 0, tn: 0, is: 0, in: 0, mes: 0, est: 0 }; o.h += d.heat_h || 0; o.n++;
+    const ti = inBy.get(d.date); if (ok(ti)) { o.is += ti; o.in++; }
     if (d.measured) o.mes += d.kwh; else o.est += d.kwh;
     if (ok(d.t_out)) { o.ts += d.t_out; o.tn++; } groups.set(k, o); });
   const keys = [...groups.keys()].sort();
@@ -550,11 +551,13 @@ function renderConso() {
     ticks: { color: css('--series-out'), font: { size: 10 }, callback: v => v + '°' }, afterFit: s => (s.width = AXIS_W) };
   applyRange(o.scales.y1, tr);
   o.plugins.tooltip.callbacks = { label: it => { const g = groups.get(keys[it.dataIndex]);
-    return it.dataset.yAxisID === 'y1' ? ` Ext. moyenne : ${fT(it.parsed.y)}`
+    return it.dataset.yAxisID === 'y1' ? ` ${it.dataset.label} : ${fT(it.parsed.y)}`
       : [` ${fKwh(it.parsed.y)} · ${fEur(totalEur(it.parsed.y, g.n))}`,
         ...(g.mes && g.est ? [` dont mesuré GRDF : ${fKwh(g.mes)}`, ` dont estimé : ${fKwh(g.est)}`] : [g.mes ? ' Mesuré GRDF' : ' Estimé']),
         ...(g.h ? [` Chauffe : ${fH(g.h)}`] : [])]; } };
   put('c-conso', { type: 'bar', options: o, plugins: [crosshair, barLabels(v => v > 0 ? nf0.format(v) : '')], data: { labels: keys.map(k => groupLabel(k, S.group)), datasets: [
+    { type: 'line', label: 'Intérieur moy.', yAxisID: 'y1', order: 0, data: keys.map(k => { const g = groups.get(k); return g.in ? g.is / g.in : null; }),
+      borderColor: css('--series-in'), backgroundColor: css('--series-in'), borderWidth: 2, pointRadius: keys.length > 40 ? 0 : 3, tension: 0.25, spanGaps: true },
     { type: 'line', label: 'Ext. moyenne', yAxisID: 'y1', order: 0, data: keys.map(k => { const g = groups.get(k); return g.tn ? g.ts / g.tn : null; }),
       borderColor: css('--series-out'), backgroundColor: css('--series-out'), borderWidth: 2, pointRadius: keys.length > 40 ? 0 : 3, tension: 0.25 },
     { type: 'bar', label: 'kWh', yAxisID: 'y', order: 1,
@@ -671,12 +674,11 @@ async function renderElec() {
   const mine = S.elecDaily.filter(d => d.date.startsWith(mk)), soFar = mine.reduce((s, d) => s + d.kwh, 0);
   const recent = S.elecDaily.slice(-7), avg = recent.length ? recent.reduce((s, d) => s + d.kwh, 0) / recent.length : null;
   const month = ok(avg) ? soFar + avg * (monthDays - mine.length) : null;
-  const gas = gasMonth(energyModel());
   const line = (l, k, eur, note) => `<tr><td>${l}${note ? `<span class="note">${note}</span>` : ''}</td><td>${fKwh(k)}</td><td><b>${fEur(eur)}</b></td></tr>`;
   $('#elec-estimate').innerHTML = `<table class="periods"><tr><th></th><th>Énergie</th><th>Coût</th></tr>
     ${line(`${now.toLocaleDateString('fr-FR', { month: 'long' }).replace(/^./, c => c.toUpperCase())} à ce jour`, soFar, elecEur(soFar, mine.length), `${mine.length} jour${mine.length > 1 ? 's' : ''} relevé${mine.length > 1 ? 's' : ''} (jusqu'à hier)`)}
     ${ok(month) ? line('Fin du mois', month, elecEur(month, monthDays), `rythme des ${recent.length} derniers jours`) : ''}
-    ${ok(month) && ok(gas.kwhMonth) ? line('Gaz + électricité, fin du mois', month + gas.kwhMonth, elecEur(month, monthDays) + totalEur(gas.kwhMonth, monthDays), 'abonnements compris') : ''}</table>
+    </table>
     <p class="hint">Coût = ${nf5.format(+S.cfg.elec_price_eur_kwh || 0)} €/kWh${elecSubDay() ? ` + abonnement ${nf2.format(+S.cfg.elec_subscription_eur_year)} €/an (${fEur(elecSubDay())}/jour)` : ''}. Données du compteur Linky, celles de la veille arrivent chaque matin vers 8 h.</p>`;
 }
 // Gas this month: days so far (GRDF measured or estimated) + the rest at the pace of the last 7 complete days.
