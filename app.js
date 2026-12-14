@@ -941,9 +941,12 @@ async function renderUsage() {
     ...(eur ? [{ name: 'Abonnements', tag: 'Gaz + élec.', kwh: 0, eur: gSub + eSub, color: css('--setpoint'), note: `gaz ${fEur(gSub)} · élec. ${fEur(eSub)}` }] : []),
   ].filter(i => (eur ? i.eur : i.kwh) > 0.005);
   const val = i => eur ? i.eur : i.kwh, tot = items.reduce((s, i) => s + val(i), 0), fv = v => eur ? fEur(v) : fKwh(v);
-  const outBy = outDaily(), temps = [...new Set([...gas.map(d => d.date), ...elec.map(d => d.date)])].map(d => outBy.get(d)).filter(ok);
+  const dates = [...new Set([...gas.map(d => d.date), ...elec.map(d => d.date)])], avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+  const outBy = outDaily(), inBy = new Map(S.daily.map(d => [d.date, d.t_in]));
+  const temps = dates.map(d => outBy.get(d)).filter(ok), tins = dates.map(d => inBy.get(d)).filter(ok);
   $('#usage-total').textContent = fv(tot);
-  $('#usage-temp').textContent = temps.length ? `Temp. moyenne ${fT0(temps.reduce((a, b) => a + b, 0) / temps.length)}` : '';
+  $('#usage-temp').textContent = temps.length ? `Extérieur moy. ${fT0(avg(temps))}` : '';
+  $('#usage-tin').textContent = tins.length ? `Intérieur moy. ${fT0(avg(tins))}` : '';
   put('c-usage', { type: 'doughnut', data: { labels: items.map(i => i.name), datasets: [{ data: items.map(val), backgroundColor: items.map(i => i.color),
     borderColor: css('--surface-1'), borderWidth: 3, borderRadius: 4 }] },
     options: { responsive: true, maintainAspectRatio: false, animation: false, cutout: '70%',
