@@ -41,13 +41,16 @@
       </div>
     </div>
 
-    <h2>Aujourd'hui</h2>
+    <h2>Gaz · aujourd'hui</h2>
     <div class="grid4">
       <div class="tile"><div class="label">Chauffe</div><div class="val" id="today-heat">–</div></div>
       <div class="tile"><div class="label">Énergie estimée</div><div class="val" id="today-kwh">–</div></div>
       <div class="tile"><div class="label">Coût estimé</div><div class="val" id="today-eur">–</div><div class="sub" id="today-eur-sub"></div></div>
       <div class="tile"><div class="label">Moy. int. / ext.</div><div class="val" id="today-avg">–</div></div>
     </div>
+
+    <h2 id="now-elec-title" hidden>Électricité · hier</h2>
+    <div class="grid4" id="now-elec" hidden></div>
 
     <div class="card">
       <div class="card-head"><h3>Dernières 24 h</h3><div class="legend" data-legend="temps"></div></div>
@@ -105,10 +108,31 @@
 
   <!-- ================= CONSUMPTION ================= -->
   <section id="view-conso" class="view" hidden>
-    <div class="seg energy" id="energy-seg"><button data-energy="gas" class="on">Gaz</button><button data-energy="elec">Électricité</button></div>
+    <div class="seg energy" id="energy-seg"><button data-energy="total" class="on">Total</button><button data-energy="gas">Gaz</button><button data-energy="elec">Électricité</button></div>
     <div class="chips" data-range="conso">
       <button data-days="7">7 j</button><button data-days="30" class="on">30 j</button>
       <button data-days="season">Saison</button><button data-days="all">Tout</button>
+    </div>
+    <div id="conso-total">
+      <div class="grid4" id="total-tiles"></div>
+      <div class="card" id="total-empty" hidden><p class="hint">Pas encore de jour où les deux compteurs (gaz et électricité) sont connus sur cette période.</p></div>
+      <div class="card" id="total-chart-card">
+        <div class="card-head"><h3>Gaz + électricité</h3>
+          <div class="seg" id="total-group"><button data-g="day" class="on">Jour</button><button data-g="week">Sem.</button><button data-g="month">Mois</button></div>
+        </div>
+        <div class="legend-row"><div class="legend" data-legend="total"></div>
+          <div class="seg" id="total-unit"><button data-u="eur" class="on">€</button><button data-u="kwh">kWh</button></div></div>
+        <div class="axis-units"><span id="total-axis">€</span><span>°C ext.</span></div>
+        <div class="chart h240"><canvas id="c-total"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Estimation de facture</h3></div>
+        <div id="total-estimate"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Comparaison avec la période précédente</h3></div>
+        <div id="total-compare"></div>
+      </div>
     </div>
     <div id="conso-elec" hidden>
       <div class="grid4" id="elec-tiles"></div>
@@ -129,7 +153,7 @@
         <div id="elec-estimate"></div>
       </div>
     </div>
-    <div id="conso-gas">
+    <div id="conso-gas" hidden>
     <div class="grid4" id="conso-tiles"></div>
     <div class="card">
       <div class="card-head"><h3>Énergie et froid</h3>
@@ -251,7 +275,7 @@
     </details>
     <details><summary>Détails techniques</summary><pre id="diag" class="diag">–</pre></details>
     </div>
-    <p class="hint center">Heat Tracker · v1.26</p>
+    <p class="hint center">Heat Tracker · v1.27</p>
   </section>
 </main>
 
