@@ -480,6 +480,21 @@ function renderHistory() {
       maxBarThickness: 26, categoryPercentage: .8, barPercentage: .9 } ] } });
 
   const elecBy = new Map(S.elecDaily.map(d => [d.date, d.kwh]));
+  // Electricity per day, same days and same x positions as the chart above (right axis kept for alignment).
+  const ek = days.map(d => elecBy.has(d.date) ? elecBy.get(d.date) : null);
+  $('#hist-elec-card').hidden = !ek.some(ok);
+  if (ek.some(ok)) {
+    const eo = baseOpts();
+    eo.scales.y.ticks.callback = v => nf0.format(v);
+    applyRange(eo.scales.y, niceRange([Math.max(1, ...ek.filter(ok)) * 1.15], tr.n, true));
+    eo.scales.y1 = { position: 'right', grid: { display: false }, border: { display: false }, ticks: { display: false }, afterFit: s => (s.width = AXIS_W) };
+    eo.plugins.tooltip.callbacks = { title: it => fDay(days[it[0].dataIndex].date),
+      label: it => ok(it.parsed.y) ? ` ${fKwh(it.parsed.y)} · ${fEur(elecEur(it.parsed.y))}` : ' pas encore reçu (arrive le lendemain matin)' };
+    put('c-hist-elec', { type: 'bar', options: eo, plugins: [crosshair, barLabels(v => ok(v) && v > 0 ? nf1.format(v) : '')], data: { labels, datasets: [
+      { type: 'bar', label: 'Électricité', data: ek, yAxisID: 'y', backgroundColor: css('--series-elec') + 'bb', borderRadius: { topLeft: 4, topRight: 4 },
+        borderSkipped: 'bottom', maxBarThickness: 26, categoryPercentage: .8, barPercentage: .9 },
+      { type: 'line', data: [], yAxisID: 'y1' }] } });
+  }
   $('#day-list').innerHTML = `<div class="day-row day-head"><span>Jour</span><span class="c">Int.</span><span class="c">Ext.</span><span class="c">Chauffe</span><span class="c">Élec.</span></div>` +
     [...days, ...(S.histMore ? S.daily.filter(d => d.date && d.date < w.start).slice(-S.histMore) : [])].sort((x, y) => y.date.localeCompare(x.date)).map(d => `<div class="day-row" data-date="${d.date}"><span class="d">${fDay(d.date)}</span>
       <span class="c">${fT0(d.t_in)}<small>${fT0(d.t_in_min)} – ${fT0(d.t_in_max)}</small></span>
