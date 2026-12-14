@@ -10,6 +10,7 @@
   --series-out: #257de0;   /* slot 1 blue   - outdoor */
   --series-in: #f47230;    /* slot 2 orange - indoor  */
   --series-meter: #00b894; /* slot 3 aqua   - gas meter */
+  --series-elec: #8b5cf6;  /* violet - electricity (Linky) */
   --series-heat: #ec4647;  /* slot 8 red    - burner  */
   --setpoint: #8f877e;
   --accent: #e0601f;
@@ -28,6 +29,7 @@
     --series-out: #338ced;
     --series-in: #e76624;
     --series-meter: #00a888;
+    --series-elec: #a07bf5;
     --series-heat: #eb6263;
     --setpoint: #8a8177;
     --accent: #f07a3a;
@@ -132,6 +134,8 @@ table.periods .note { display: block; font-size: 11px; color: var(--text-seconda
 table.periods td.good { color: var(--good); font-weight: 600; }
 table.periods td.bad { color: var(--critical); font-weight: 600; }
 .tile .sub small, .tile .sub { font-size: 11px; }
+.seg.energy { margin: 4px 0 6px; }
+.seg.energy button { flex: 1; }
 .calib { margin: 10px 0; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); font-size: 13px; }
 details summary { cursor: pointer; font-size: 13px; color: var(--text-secondary); margin-top: 8px; }
 .diag { white-space: pre-wrap; word-break: break-word; font-size: 11px; margin: 0; color: var(--text-secondary); max-height: 340px; overflow: auto; }
