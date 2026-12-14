@@ -99,6 +99,7 @@ h3 { font-size: 14px; margin: 0; font-weight: 600; }
 .day-row .d::first-letter, .day-arrows b::first-letter { text-transform: uppercase; }
 .day-row .c { text-align: right; font-size: 14px; }
 .day-row .c small { display: block; font-size: 10px; color: var(--text-secondary); }
+.day-row .c small.eur { color: var(--text-primary); font-weight: 600; font-size: 11px; }
 .day-head { background: none; border: 0; padding: 0 12px; cursor: default; font-size: 11px; color: var(--text-secondary); }
 .list.compact .mrow { display: flex; justify-content: space-between; align-items: center; padding: 7px 2px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 

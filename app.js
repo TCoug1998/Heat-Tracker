@@ -415,7 +415,7 @@ function renderHistory() {
     [...days].reverse().map(d => `<div class="day-row" data-date="${d.date}"><span class="d">${fDay(d.date)}</span>
       <span class="c">${fT0(d.t_in)}<small>${fT0(d.t_in_min)} – ${fT0(d.t_in_max)}</small></span>
       <span class="c">${fT0(d.t_out)}<small>${fT0(d.t_out_min)} – ${fT0(d.t_out_max)}</small></span>
-      <span class="c">${fH(d.heat_h)}<small>${fKwh(kwhOf(d.heat_h, em))}</small></span></div>`).join('');
+      <span class="c">${fH(d.heat_h)}<small>${fKwh(kwhOf(d.heat_h, em))}</small>${ok(d.heat_h) ? `<small class="eur">${fEur(eurOf(kwhOf(d.heat_h, em)))}</small>` : ''}</span></div>`).join('');
 }
 
 async function renderDay() {
