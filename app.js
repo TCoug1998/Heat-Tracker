@@ -249,7 +249,7 @@ function put(id, cfg) {
 function legendHtml(items) { return items.map(([label, color, kind]) =>
   `<span><i class="${kind === 1 ? 'dash' : kind === 'band' ? 'band' : ''}" style="background:${color}"></i>${label}</span>`).join(''); }
 function drawLegends() {
-  $$('[data-legend="temps"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur', css('--series-in')], ['Consigne', '', 1], ['Extérieur', css('--series-out')], ['Chauffe (min/h)', css('--series-heat') + 'aa', 'band']])));
+  $$('[data-legend="temps"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur', css('--series-in')], ['Consigne', '', 1], ['Extérieur', css('--series-out')], ['Chauffe (min / 30 min)', css('--series-heat') + 'aa', 'band']])));
   $$('[data-legend="conso"]').forEach(el => (el.innerHTML = legendHtml([['Énergie (kWh)', css('--series-heat') + 'aa', 'band'], ['Ext. moyenne', css('--series-out')]])));
   $$('[data-legend="daily"]').forEach(el => (el.innerHTML = legendHtml([['Int. moyenne', css('--series-in')], ['Consigne moy.', '', 1], ['Ext. moyenne', css('--series-out')], ['Chauffe (h)', css('--series-heat') + 'aa', 'band']])));
 }
@@ -284,11 +284,13 @@ function barLabels(fmt) {
 const fHshort = h => { if (!ok(h) || h <= 0) return ''; const m = Math.round(h * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`; };
 
 // Heating minutes per clock hour, from the 5-min grid.
-function heatPerHour(g, a, b) {
-  const h0 = Math.floor(a / HOUR) * HOUR, out = [];
-  for (let t = h0; t < b; t += HOUR) out.push({ t, min: 0, known: false });
+const SLOT = 30 * 60e3;
+// Heating minutes per 30-min slot, from the 5-min grid.
+function heatPerSlot(g, a, b) {
+  const s0 = Math.floor(a / SLOT) * SLOT, out = [];
+  for (let t = s0; t < b; t += SLOT) out.push({ t, min: 0, known: false });
   g.xs.forEach((x, i) => {
-    const k = Math.floor((x - h0) / HOUR); if (k < 0 || k >= out.length) return;
+    const k = Math.floor((x - s0) / SLOT); if (k < 0 || k >= out.length) return;
     if (g.heat[i] !== null && g.heat[i] !== undefined) out[k].known = true;
     if (g.heat[i] === 1) out[k].min += GRID / 60e3;
   });
@@ -302,62 +304,57 @@ function heatRunAt(g, i) {
   while (e < g.heat.length - 1 && g.heat[e + 1] === 1) e++;
   return [g.xs[s], g.xs[e] + GRID];
 }
+// Interaction mode: the touched x snaps to the start of its 30-min slot; returns the line points there.
+Chart.Interaction.modes.slot30 = function (chart, e) {
+  const sl = chart.$slot; if (!sl) return [];
+  const p = Chart.helpers.getRelativePosition(e, chart), ca = chart.chartArea;
+  if (p.x < ca.left || p.x > ca.right) return [];
+  const t = Math.floor(chart.scales.x.getValueForPixel(p.x) / SLOT) * SLOT, i = sl.idx.get(t);
+  if (i === undefined) return [];
+  sl.t = t;
+  return [0, 1, 2].map(d => ({ element: chart.getDatasetMeta(d).data[i], datasetIndex: d, index: i })).filter(it => it.element);
+};
+// Shades the selected 30-min slot.
+const slotShade = { id: 'slotShade', beforeDatasetsDraw(c) {
+  const a = c.tooltip && c.tooltip.getActiveElements(); if (!a || !a.length || !c.$slot) return;
+  const xs = c.scales.x, { top, bottom, left, right } = c.chartArea, t = c.$slot.t, ctx = c.ctx;
+  const x0 = Math.max(left, xs.getPixelForValue(t)), x1 = Math.min(right, xs.getPixelForValue(t + SLOT));
+  ctx.save(); ctx.fillStyle = css('--text-secondary'); ctx.globalAlpha = .18; ctx.fillRect(x0, top, x1 - x0, bottom - top); ctx.restore();
+} };
 
-// One chart: temperatures (left axis, °C) + heating minutes per hour (right axis, labelled bars).
+// One chart: temperatures (left axis, °C) + heating minutes per 30-min slot (right axis, bars).
 function timeTempChart(id, g, a, b) {
-  const o = baseOpts(), span = b - a, hours = heatPerHour(g, a, b);
+  const o = baseOpts(), span = b - a, slots = heatPerSlot(g, a, b);
   const tick = v => { const d = new Date(v); return span > 30 * HOUR ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}` : `${pad(d.getHours())}h`; };
-  o.interaction = { mode: 'index', axis: 'x', intersect: false };
+  o.interaction = { mode: 'slot30', intersect: false };
   o.scales.x = { ...o.scales.x, type: 'linear', min: a, max: b, ticks: { ...o.scales.x.ticks, stepSize: 3 * HOUR, callback: tick } };
   o.scales.y.ticks.callback = v => v + '°';
   applyRange(o.scales.y, niceRange([...g.tin, ...g.tset, ...g.out]));
-  o.scales.y1 = { position: 'right', min: 0, max: 60, grid: { display: false }, border: { display: false },
-    ticks: { color: css('--series-heat'), font: { size: 10 }, stepSize: 10, count: 7, callback: v => v + ' min' }, afterFit: s => (s.width = AXIS_W) };
-  o.plugins.tooltip.filter = it => it.datasetIndex < 3;
-  o.plugins.tooltip.callbacks = { title: it => fClock(it[0].parsed.x),
+  o.scales.y1 = { position: 'right', min: 0, max: 30, grid: { display: false }, border: { display: false },
+    ticks: { color: css('--series-heat'), font: { size: 10 }, stepSize: 5, count: 7, callback: v => v + ' min' }, afterFit: s => (s.width = AXIS_W) };
+  o.plugins.tooltip.callbacks = { title: it => `${fClock(g.xs[it[0].dataIndex])} – ${fClock(g.xs[it[0].dataIndex] + SLOT)}`,
     label: it => ` ${it.dataset.label} : ${fT(it.parsed.y)}`,
     afterBody: it => {
-      const i = it[0].dataIndex, x = g.xs[i], lines = [];
-      const run = heatRunAt(g, i);
-      if (run) lines.push(` 🔥 En chauffe ${fClock(run[0])} → ${fClock(run[1])} (${fH((run[1] - run[0]) / HOUR)})`);
-      else if (g.heat[i] === 0) lines.push(' Chaudière à l’arrêt');
-      const hr = hours.find(h => x >= h.t && x < h.t + HOUR);
-      if (hr && hr.known) lines.push(` Chauffe ${pad(new Date(hr.t).getHours())}h–${pad(new Date(hr.t + HOUR).getHours())}h : ${hr.min} min`);
+      const x = g.xs[it[0].dataIndex], sl = slots.find(s => s.t === x);
+      if (!sl || !sl.known) return '';
+      const lines = [sl.min ? ` 🔥 Chauffe : ${sl.min} min sur 30` : ' Chaudière à l’arrêt'];
+      for (let i = it[0].dataIndex; i < g.xs.length && g.xs[i] < x + SLOT; i++) {
+        const run = heatRunAt(g, i);
+        if (run) { lines.push(`   période ${fClock(run[0])} → ${fClock(run[1])} (${fH((run[1] - run[0]) / HOUR)})`); break; }
+      }
       return lines;
     } };
   const line = (label, data, color, extra = {}) => ({ type: 'line', label, data: g.xs.map((x, i) => ({ x, y: data[i] })), borderColor: color,
     backgroundColor: color, yAxisID: 'y', order: 0, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, spanGaps: false, tension: 0.25, ...extra });
-  const bars = { type: 'bar', label: 'Chauffe', yAxisID: 'y1', order: 1, data: hours.map(h => ({ x: h.t + HOUR / 2, y: h.min || null })),
-    backgroundColor: css('--series-heat') + 'aa', borderRadius: { topLeft: 3, topRight: 3 }, borderSkipped: 'bottom',
+  const bars = { type: 'bar', label: 'Chauffe', yAxisID: 'y1', order: 1, data: slots.map(h => ({ x: h.t + SLOT / 2, y: h.min || null })),
+    backgroundColor: css('--series-heat') + 'aa', borderRadius: { topLeft: 2, topRight: 2 }, borderSkipped: 'bottom',
     barPercentage: 0.9, categoryPercentage: 1, grouped: false };
-  // Heating runs (gaps up to 15 min merged), each labelled with its duration above its bars.
-  const runs = [];
-  g.xs.forEach((x, i) => {
-    if (g.heat[i] !== 1) return;
-    const last = runs[runs.length - 1];
-    if (last && x - last[1] <= 15 * 60e3) last[1] = x + GRID; else runs.push([x, x + GRID]);
-  });
-  const runLabels = { id: 'runLabels', afterDatasetsDraw(c) {
-    const xs = c.scales.x, y1 = c.scales.y1, ctx = c.ctx, { left, right } = c.chartArea;
-    ctx.save(); ctx.font = '700 10px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-    let lastRight = -Infinity;
-    runs.forEach(([r0, r1]) => {
-      const peak = Math.max(0, ...hours.filter(h => h.t + HOUR > r0 && h.t < r1).map(h => h.min));
-      const t = fHshort((r1 - r0) / HOUR), w = ctx.measureText(t).width;
-      let x = Math.min(right - w / 2, Math.max(left + w / 2, xs.getPixelForValue((r0 + r1) / 2)));
-      if (x - w / 2 < lastRight + 3) x = lastRight + 3 + w / 2;
-      const y = y1.getPixelForValue(peak) - 3;
-      ctx.fillStyle = css('--surface-1'); ctx.fillRect(x - w / 2 - 2, y - 12, w + 4, 12);
-      ctx.fillStyle = css('--series-heat'); ctx.fillText(t, x, y);
-      lastRight = x + w / 2;
-    });
-    ctx.restore();
-  } };
-  put(id, { type: 'bar', options: o, plugins: [crosshair], data: { datasets: [
+  const ch = put(id, { type: 'bar', options: o, plugins: [slotShade], data: { datasets: [
     line('Intérieur', g.tin, css('--series-in')),
     line('Consigne', g.tset, css('--setpoint'), { borderDash: [5, 4], borderWidth: 1.5, stepped: true, tension: 0 }),
     line('Extérieur', g.out, css('--series-out')),
     bars ] } });
+  ch.$slot = { idx: new Map(g.xs.map((x, i) => [x, i])), t: null };
 }
 
 /* ------------------------------------------------------------------ views */
