@@ -331,19 +331,14 @@ function timeTempChart(id, g, a, b) {
   o.scales.y.ticks.callback = v => v + '°';
   applyRange(o.scales.y, niceRange([...g.tin, ...g.tset, ...g.out]));
   o.scales.y1 = { position: 'right', min: 0, max: 60, grid: { display: false }, border: { display: false },
-    ticks: { color: css('--series-heat'), font: { size: 10 }, stepSize: 10, count: 7, callback: v => v + ' min' }, afterFit: s => (s.width = AXIS_W) };
+    ticks: { color: css('--series-heat'), font: { size: 10 }, stepSize: 10, count: 7, callback: v => v }, afterFit: s => (s.width = AXIS_W) };
   o.plugins.tooltip.callbacks = { title: it => `${fClock(g.xs[it[0].dataIndex])} – ${fClock(g.xs[it[0].dataIndex] + SLOT)}`,
     label: it => ` ${it.dataset.label} : ${fT(it.parsed.y)}`,
     afterBody: it => {
       const x = g.xs[it[0].dataIndex], hr = hours.find(h => x >= h.t && x < h.t + HOUR);
       if (!hr || !hr.known) return '';
       const hh = t => pad(new Date(t).getHours()) + 'h';
-      const lines = [hr.min ? ` 🔥 Chauffe ${hh(hr.t)}–${hh(hr.t + HOUR)} : ${hr.min} min` : ` Chaudière à l’arrêt ${hh(hr.t)}–${hh(hr.t + HOUR)}`];
-      for (let i = it[0].dataIndex; i < g.xs.length && g.xs[i] < x + SLOT; i++) {
-        const run = heatRunAt(g, i);
-        if (run) { lines.push(`   période ${fClock(run[0])} → ${fClock(run[1])} (${fH((run[1] - run[0]) / HOUR)})`); break; }
-      }
-      return lines;
+      return hr.min ? ` 🔥 Chauffe ${hh(hr.t)}–${hh(hr.t + HOUR)} : ${hr.min} min` : ` Chaudière à l’arrêt ${hh(hr.t)}–${hh(hr.t + HOUR)}`;
     } };
   const line = (label, data, color, extra = {}) => ({ type: 'line', label, data: g.xs.map((x, i) => ({ x, y: data[i] })), borderColor: color,
     backgroundColor: color, yAxisID: 'y', order: 0, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, spanGaps: false, tension: 0.25, ...extra });
