@@ -48,7 +48,8 @@
 
     <div class="card">
       <div class="card-head"><h3>Dernières 24 h</h3><div class="legend" data-legend="temps"></div></div>
-      <div class="chart h240"><canvas id="c-24h"></canvas></div>
+      <div class="axis-units"><span>°C</span><span>minutes de chauffe par heure</span></div>
+      <div class="chart h280"><canvas id="c-24h"></canvas></div>
     </div>
 
     <button id="btn-refresh" class="btn wide">Relever maintenant</button>
@@ -83,7 +84,8 @@
     <div class="grid4" id="day-tiles"></div>
     <div class="card">
       <div class="card-head"><h3>Températures</h3><div class="legend" data-legend="temps"></div></div>
-      <div class="chart h260"><canvas id="c-day"></canvas></div>
+      <div class="axis-units"><span>°C</span><span>minutes de chauffe par heure</span></div>
+      <div class="chart h280"><canvas id="c-day"></canvas></div>
     </div>
   </section>
 
@@ -95,10 +97,12 @@
     </div>
     <div class="grid4" id="conso-tiles"></div>
     <div class="card">
-      <div class="card-head"><h3>Énergie estimée</h3>
+      <div class="card-head"><h3>Énergie estimée et froid</h3>
         <div class="seg" id="conso-group"><button data-g="day" class="on">Jour</button><button data-g="week">Sem.</button><button data-g="month">Mois</button></div>
       </div>
-      <div class="chart h220"><canvas id="c-conso"></canvas></div>
+      <div class="legend" data-legend="conso"></div>
+      <div class="axis-units"><span>kWh</span><span>°C ext.</span></div>
+      <div class="chart h240"><canvas id="c-conso"></canvas></div>
       <p class="hint" id="conso-method"></p>
     </div>
     <div class="card">
@@ -179,7 +183,7 @@
 
     <h2>Diagnostic</h2>
     <div class="card"><pre id="diag" class="diag">–</pre></div>
-    <p class="hint center">Heat Tracker · v1.4</p>
+    <p class="hint center">Heat Tracker · v1.5</p>
   </section>
 </main>
 
