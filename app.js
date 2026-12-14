@@ -529,6 +529,11 @@ function groupKey(date, g) {
   if (g === 'week') { const m = new Date(d); m.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return isoDate(m); }
   return date;
 }
+// Chart start pulled back to the first day of its week or month, so that the first bar is a full one.
+function groupStart(date, g) {
+  if (!date || date === '0000' || g === 'day') return date;
+  return g === 'month' ? date.slice(0, 7) + '-01' : groupKey(date, g);
+}
 function groupLabel(k, g) {
   if (g === 'month') { const [y, m] = k.split('-'); return new Date(+y, +m - 1, 1).toLocaleDateString('fr-FR', { month: 'short', year: '2-digit' }); }
   if (g === 'week') return 'sem. ' + fDayShort(k);
@@ -664,8 +669,8 @@ async function renderElec() {
   ].map(([l, v, s]) => `<div class="tile"><div class="label">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
 
   const outBy = outDaily(), inBy = new Map(S.daily.map(d => [d.date, d.t_in]));
-  const groups = new Map();
-  days.forEach(d => { const k = groupKey(d.date, S.elecGroup); const o = groups.get(k) || { kwh: 0, n: 0, ts: 0, tn: 0, is: 0, in: 0 }; o.kwh += d.kwh; o.n++;
+  const groups = new Map(), from = groupStart(days[0]?.date, S.elecGroup);
+  S.elecDaily.filter(d => d.date >= from && (S.elecGroup !== 'day' || days.includes(d))).forEach(d => { const k = groupKey(d.date, S.elecGroup); const o = groups.get(k) || { kwh: 0, n: 0, ts: 0, tn: 0, is: 0, in: 0 }; o.kwh += d.kwh; o.n++;
     const t = outBy.get(d.date); if (ok(t)) { o.ts += t; o.tn++; }
     const ti = inBy.get(d.date); if (ok(ti)) { o.is += ti; o.in++; } groups.set(k, o); });
   const keys = [...groups.keys()].sort(), o = baseOpts(), tr = tRange();
@@ -753,7 +758,8 @@ function renderTotal() {
   $$('#total-unit button').forEach(b => b.classList.toggle('on', b.dataset.u === S.totalUnit));
   $('#total-axis').textContent = eur ? '€' : 'kWh';
   const groups = new Map();
-  rows.forEach(d => { const k = groupKey(d.date, S.totalGroup); const o = groups.get(k) || { g: 0, e: 0, n: 0, ts: 0, tn: 0, est: 0 };
+  const crows = S.totalGroup === 'day' ? rows : totalRows(groupStart(start, S.totalGroup), tomorrowIso(), em);
+  crows.forEach(d => { const k = groupKey(d.date, S.totalGroup); const o = groups.get(k) || { g: 0, e: 0, n: 0, ts: 0, tn: 0, est: 0 };
     o.g += eur ? d.geur : d.kwh; o.e += eur ? d.eeur : d.ekwh; o.n++; if (!d.measured) o.est++;
     if (ok(d.t_out)) { o.ts += d.t_out; o.tn++; } groups.set(k, o); });
   const keys = [...groups.keys()].sort(), o = baseOpts(), tr = tRange();
