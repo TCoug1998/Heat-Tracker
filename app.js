@@ -804,7 +804,7 @@ function renderTotal() {
     ${row('Énergie / jour', a.k, b.k, fKwh)}${row('Ext. moyenne', a.out, b.out, fT0, 'up')}</table>`;
 }
 /* ------------------------------------------------------------------ house: contracts, meters, equipment */
-const HOUSE_GROUPS = ['Contrats', 'Compteurs', 'Chauffage', 'Électroménager et multimédia', 'Maison connectée', 'Autres'];
+const HOUSE_GROUPS = ['Logement', 'Contrats', 'Compteurs', 'Chauffage', 'Électroménager et multimédia', 'Maison connectée', 'Autres'];
 async function loadHouse() {
   if (S.house) return S.house;
   const t = await readFile('house.json').catch(() => null);
