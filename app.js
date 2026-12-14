@@ -246,33 +246,48 @@ function put(id, cfg) {
   S.charts[id] = new Chart(document.getElementById(id), cfg);
   return S.charts[id];
 }
-function legendHtml(items) { return items.map(([label, color, dash]) =>
-  `<span><i class="${dash ? 'dash' : ''}" style="background:${color}"></i>${label}</span>`).join(''); }
+function legendHtml(items) { return items.map(([label, color, kind]) =>
+  `<span><i class="${kind === 1 ? 'dash' : kind === 'band' ? 'band' : ''}" style="background:${color}"></i>${label}</span>`).join(''); }
 function drawLegends() {
-  $$('[data-legend="temps"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur', css('--series-in')], ['Consigne', '', 1], ['Extérieur', css('--series-out')]])));
+  $$('[data-legend="temps"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur', css('--series-in')], ['Consigne', '', 1], ['Extérieur', css('--series-out')], ['Chauffe', css('--series-heat') + '55', 'band']])));
   $$('[data-legend="daily"]').forEach(el => (el.innerHTML = legendHtml([['Int. moyenne', css('--series-in')], ['Consigne moy.', '', 1], ['Ext. moyenne', css('--series-out')]])));
 }
 
-function timeTempChart(id, heatId, g, a, b) {
+function timeTempChart(id, g, a, b) {
   const o = baseOpts(), span = b - a;
   const tick = v => { const d = new Date(v); return span > 30 * HOUR ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}` : `${pad(d.getHours())}h`; };
   o.scales.x = { ...o.scales.x, type: 'linear', min: a, max: b, ticks: { ...o.scales.x.ticks, stepSize: 3 * HOUR, callback: tick } };
   o.plugins.tooltip.callbacks = { title: it => fClock(it[0].parsed.x),
-    label: it => ` ${it.dataset.label} : ${fT(it.parsed.y)}` };
+    label: it => ` ${it.dataset.label} : ${fT(it.parsed.y)}`,
+    afterBody: it => { const v = g.heat[it[0].dataIndex]; return v === 1 ? ' 🔥 Chaudière en chauffe' : v === 0 ? ' Chaudière à l’arrêt' : ''; } };
   const line = (label, data, color, extra = {}) => ({ label, data: g.xs.map((x, i) => ({ x, y: data[i] })), borderColor: color,
     backgroundColor: color, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, spanGaps: false, tension: 0.25, ...extra });
-  put(id, { type: 'line', options: o, plugins: [crosshair], data: { datasets: [
+  put(id, { type: 'line', options: o, plugins: [heatBandsPlugin(g), crosshair], data: { datasets: [
     line('Intérieur', g.tin, css('--series-in')),
     line('Consigne', g.tset, css('--setpoint'), { borderDash: [5, 4], borderWidth: 1.5, stepped: true, tension: 0 }),
     line('Extérieur', g.out, css('--series-out')) ] } });
 
-  const h = baseOpts();
-  h.scales.x = { type: 'linear', min: a, max: b, display: false };
-  h.scales.y = { min: 0, max: 1, display: true, ticks: { display: false }, grid: { display: false }, border: { display: false }, afterFit: s => (s.width = AXIS_W) };
-  h.plugins.tooltip.callbacks = { title: it => fClock(it[0].parsed.x), label: it => it.parsed.y ? ' En chauffe' : ' À l’arrêt' };
-  const heatColor = css('--series-heat');
-  put(heatId, { type: 'line', options: h, data: { datasets: [{ label: 'Chauffe', data: g.xs.map((x, i) => ({ x, y: g.heat[i] })),
-    stepped: true, borderWidth: 0, pointRadius: 0, fill: 'origin', backgroundColor: heatColor + 'cc', spanGaps: false }] } });
+}
+
+// Shaded background bands where the boiler is heating (g.heat === 1 on the 5-min grid).
+function heatBandsPlugin(g) {
+  return { id: 'heatBands', beforeDatasetsDraw(c) {
+    const xs = c.scales.x, { top, bottom, left, right } = c.chartArea, ctx = c.ctx;
+    ctx.save(); ctx.fillStyle = css('--series-heat'); ctx.globalAlpha = 0.22;
+    let start = null;
+    const flush = end => {
+      if (start === null) return;
+      const x0 = Math.max(left, xs.getPixelForValue(start)), x1 = Math.min(right, xs.getPixelForValue(end));
+      if (x1 > x0) ctx.fillRect(x0, top, Math.max(1.5, x1 - x0), bottom - top);
+      start = null;
+    };
+    g.xs.forEach((x, i) => {
+      if (g.heat[i] === 1) { if (start === null) start = x; }
+      else flush(x);
+    });
+    flush(g.xs.length ? g.xs[g.xs.length - 1] + GRID : 0);
+    ctx.restore();
+  } };
 }
 
 /* ------------------------------------------------------------------ views */
@@ -298,7 +313,7 @@ async function renderNow() {
   const a = now - DAY;
   const s = await seriesBetween(a, now);
   const g = resample(s, a, now);
-  timeTempChart('c-24h', 'c-24h-heat', g, a, now);
+  timeTempChart('c-24h', g, a, now);
   const ti = g.xs.findIndex(x => x >= +midnight);
   const today = statsOf({ tin: g.tin.slice(ti), out: g.out.slice(ti), heat: g.heat.slice(ti) });
   const em = energyModel(), kwh = kwhOf(today.heatH, em);
@@ -349,7 +364,7 @@ async function renderDay() {
     ['Chauffe', fH(heatH), ok(heatH) ? nf0.format(heatH / 24 * 100) + ' % du temps' : ''],
     ['Énergie / coût', fKwh(kwh), fEur(eurOf(kwh))],
   ].map(([l, v, s]) => `<div class="tile"><div class="label">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
-  timeTempChart('c-day', 'c-day-heat', g, a, +d1);
+  timeTempChart('c-day', g, a, +d1);
 }
 
 function groupKey(date, g) {

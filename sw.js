@@ -1,5 +1,5 @@
 // Caches the app shell so it opens instantly and offline. Data always comes from the network.
-const CACHE = 'heat-tracker-v3';
+const CACHE = 'heat-tracker-v4';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'vendor/chart.umd.min.js', 'manifest.webmanifest', 'icons/icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
