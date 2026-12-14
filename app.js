@@ -3,7 +3,7 @@
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const HOUR = 3600e3, DAY = 24 * HOUR, GRID = 5 * 60e3, HOLD = 2 * HOUR;
+const HOUR = 3600e3, DAY = 24 * HOUR, GRID = 5 * 60e3, HOLD = 3 * HOUR; // same hold as the collector
 const LOCAL = new URLSearchParams(location.search).get('local'); // dev: read files from a folder
 const DEFAULT_ON = ['heating', 'heat', 'hot', 'open', 'opened', 'on', 'working', 'work', 'true', '1'];
 const DEFAULT_CFG = { boiler_kw: 24, load_factor: 0.6, gas_price_eur_kwh: 0.12, m3_to_kwh: 11.2, dju_base: 18,
@@ -615,7 +615,7 @@ function renderSettings() {
   $('#diag').textContent = [
     `Appareil : ${st.device ? [st.device.name, st.device.product_name, st.device.category].filter(Boolean).join(' · ') : '–'}`,
     `Dernier passage : ${t(st.last_run)}`, `Dernière lecture Tuya OK : ${t(st.last_tuya_ok)}`,
-    `Historique Tuya : ${st.logs_api ? 'API ' + st.logs_api : 'indisponible (relevés toutes les 30 min seulement)'}`,
+    `Historique Tuya : ${st.logs_api ? 'API ' + st.logs_api : 'indisponible (relevés toutes les heures seulement)'}`,
     `Prise chaudière : ${st.plug ? `${st.plug.last_w} W (chauffe au-delà de ${st.plug.threshold_w} W)` : 'aucune (chauffe estimée)'}`,
     `Correspondance : ${JSON.stringify(st.mapping ? { temp_in: st.mapping.temp_in, temp_set: st.mapping.temp_set, heating: st.mapping.heating } : {})}`,
     `Dernier état brut : ${JSON.stringify(raw, null, 1)}`,
@@ -701,7 +701,7 @@ async function saveReminders(list, message) {
 
 function renderChrome() {
   const st = S.state, p = $('#freshness');
-  if (st.last_run) { const stale = Date.now() - st.last_run > 75 * 60e3; p.className = 'pill ' + (stale ? 'stale' : 'ok'); p.textContent = ago(st.last_run); }
+  if (st.last_run) { const stale = Date.now() - st.last_run > 135 * 60e3; /* hourly runs + GitHub delays */ p.className = 'pill ' + (stale ? 'stale' : 'ok'); p.textContent = ago(st.last_run); }
   else { p.className = 'pill'; p.textContent = '–'; }
   const b = $('#banner'); let html = '', info = false;
   if (S.notConfigured) { html = 'Bienvenue ! Renseigne la connexion à ton dépôt de données ci-dessous.'; info = true; }
