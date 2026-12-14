@@ -12,6 +12,9 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="styles.css">
+<script>/* theme before first paint: auto / light / dark, kept on this device */
+(function () { var t = localStorage.getItem('ht.theme') || 'auto';
+  document.documentElement.dataset.theme = t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t; })();</script>
 </head>
 <body>
 <header class="top">
@@ -130,6 +133,12 @@
 
   <!-- ================= SETTINGS ================= -->
   <section id="view-settings" class="view" hidden>
+    <h2>Affichage</h2>
+    <div class="card row-between">
+      <span>Thème</span>
+      <div class="seg" id="theme-seg"><button data-theme-set="auto">Auto</button><button data-theme-set="light">Clair</button><button data-theme-set="dark">Sombre</button></div>
+    </div>
+
     <h2>Connexion aux données</h2>
     <form id="conn-form" class="card form">
       <label>Compte GitHub<input name="owner" placeholder="TCoug1998" autocomplete="off" required></label>
@@ -183,7 +192,7 @@
 
     <h2>Diagnostic</h2>
     <div class="card"><pre id="diag" class="diag">–</pre></div>
-    <p class="hint center">Heat Tracker · v1.16</p>
+    <p class="hint center">Heat Tracker · v1.17</p>
   </section>
 </main>
 

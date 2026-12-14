@@ -38,6 +38,17 @@ function toast(msg, ms = 3200) {
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
 }
 
+/* ------------------------------------------------------------------ theme */
+const THEME_BG = { light: '#f6f4f1', dark: '#12100e' };
+const themePref = () => localStorage.getItem('ht.theme') || 'auto';
+function applyTheme() {
+  const p = themePref();
+  const t = p === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : p;
+  document.documentElement.dataset.theme = t;
+  $('meta[name="theme-color"]').setAttribute('content', THEME_BG[t]);
+  $$('#theme-seg button').forEach(b => b.classList.toggle('on', b.dataset.themeSet === p));
+}
+
 /* ------------------------------------------------------------------ data access */
 const conn = { get() { try { return JSON.parse(localStorage.getItem('ht.conn')) || null; } catch { return null; } },
   set(v) { localStorage.setItem('ht.conn', JSON.stringify(v)); } };
@@ -268,13 +279,13 @@ function niceRange(vals, n = 6, floorZero = false) {
   }
   return { min: lo, max: hi };
 }
-// Same temperature scale on every chart: -10 to 30 °C, 4 intervals (right axes use 4 intervals too).
-// One temperature scale for every chart: fitted to the coldest and warmest values ever seen
-// indoor/outdoor (set point ignored), only ever widens, remembered on the device.
+// One temperature scale for every chart: fitted to the coldest and warmest indoor/outdoor values
+// ever seen (set point ignored), only ever widens, remembered on the device.
+// Values outside -30..45 °C are treated as sensor glitches and ignored.
 let T_SEEN = (() => { try { const v = JSON.parse(localStorage.getItem('ht.tseen2')); if (Array.isArray(v) && v.length === 2) return v; } catch {} return [null, null]; })();
 function seeTemps(...arrs) {
   let [lo, hi] = T_SEEN, changed = false;
-  arrs.flat().forEach(v => { v = num(v); if (v === null) return;
+  arrs.flat().forEach(v => { v = num(v); if (v === null || v < -30 || v > 45) return;
     if (lo === null || v < lo) { lo = v; changed = true; } if (hi === null || v > hi) { hi = v; changed = true; } });
   if (changed) { T_SEEN = [lo, hi]; try { localStorage.setItem('ht.tseen2', JSON.stringify(T_SEEN)); } catch {} }
 }
@@ -302,7 +313,6 @@ function barLabels(fmt) {
 }
 const fHshort = h => { if (!ok(h) || h <= 0) return ''; const m = Math.round(h * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`; };
 
-// Heating minutes per clock hour, from the 5-min grid.
 const SLOT = HOUR; // tap selects one clock hour (same as the bars)
 // Heating minutes per clock hour, from the 5-min grid.
 function heatPerHour(g, a, b) {
@@ -314,14 +324,6 @@ function heatPerHour(g, a, b) {
     if (g.heat[i] === 1) out[k].min += GRID / 60e3;
   });
   return out;
-}
-// Heating run containing grid index i: [start, end] timestamps, or null.
-function heatRunAt(g, i) {
-  if (g.heat[i] !== 1) return null;
-  let s = i, e = i;
-  while (s > 0 && g.heat[s - 1] === 1) s--;
-  while (e < g.heat.length - 1 && g.heat[e + 1] === 1) e++;
-  return [g.xs[s], g.xs[e] + GRID];
 }
 // Interaction mode: the touched x snaps to the start of its hour; returns the line points there.
 Chart.Interaction.modes.slotHour = function (chart, e) {
@@ -444,7 +446,7 @@ async function renderDay() {
   $('#day-next').disabled = isoDate(d1) > isoDate(new Date());
   const g = resample(await seriesBetween(a, b), a, b);
   const st = statsOf(g), row = S.daily.find(r => r.date === date) || {};
-  const heatH = row.heat_h ?? st.heatH, em = energyModel(), kwh = kwhOf(heatH, em);
+  const heatH = st.heatH ?? row.heat_h, em = energyModel(), kwh = kwhOf(heatH, em); // same source as the chart
   $('#day-tiles').innerHTML = [
     ['Intérieur moy.', fT(row.t_in ?? st.tin), `${fT0(st.tinMin)} – ${fT0(st.tinMax)}`],
     ['Extérieur moy.', fT(row.t_out ?? st.out), `${fT0(st.outMin)} – ${fT0(st.outMax)}`],
@@ -762,7 +764,9 @@ function bind() {
     try { await saveMeter(S.meter.filter(r => r.date !== d), `meter: delete ${d}`); } catch (err) { toast(err.message, 5000); }
   });
   const f = $('#meter-form'); f.date.value = isoDate(new Date());
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { drawLegends(); show(S.view); });
+  const rerender = () => { applyTheme(); drawLegends(); show(S.view); };
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (themePref() === 'auto') rerender(); });
+  $$('#theme-seg button').forEach(b => b.addEventListener('click', () => { localStorage.setItem('ht.theme', b.dataset.themeSet); rerender(); }));
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState === 'visible' && Date.now() - (S.loadedAt || 0) > 10 * 60e3) { await refreshData(); }
   });
@@ -772,7 +776,7 @@ async function refreshData() { await loadAll(); S.loadedAt = Date.now(); await s
 
 async function init() {
   Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
-  bind(); drawLegends();
+  applyTheme(); bind(); drawLegends();
   if (!LOCAL && !conn.get()) { S.notConfigured = true; return show('settings'); }
   await loadAll(); S.loadedAt = Date.now();
   if (S.notConfigured) return show('settings');

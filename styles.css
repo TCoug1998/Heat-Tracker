@@ -16,8 +16,7 @@
   --critical: #dc3c3d;
   --good: #0aac23;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
+[data-theme=dark] {
     color-scheme: dark;
     --bg: #12100e;
     --surface-1: #1c1916;
@@ -32,7 +31,6 @@
     --series-heat: #eb6263;
     --setpoint: #8a8177;
     --accent: #f07a3a;
-  }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text-primary);
@@ -75,12 +73,10 @@ h3 { font-size: 14px; margin: 0; font-weight: 600; }
 .tile .val small { font-size: 12px; font-weight: 400; color: var(--text-secondary); }
 
 .chart { position: relative; width: 100%; }
-.h48 { height: 48px; } .h180 { height: 180px; } .h220 { height: 220px; } .h240 { height: 240px; } .h260 { height: 260px; }
-.strip-title { font-size: 11px; color: var(--text-secondary); margin: 8px 0 2px; }
+.h220 { height: 220px; } .h240 { height: 240px; } .h280 { height: 280px; }
 .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); }
 .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: 3px; }
 .axis-units { display: flex; justify-content: space-between; font-size: 10px; color: var(--text-secondary); margin: 0 2px -2px; }
-.chart.h280 { height: 280px; }
 .legend i.band { height: 10px; vertical-align: -1px; border-radius: 3px; }
 .legend i.dash { background: repeating-linear-gradient(90deg, var(--setpoint) 0 4px, transparent 4px 7px) !important; }
 
@@ -91,6 +87,7 @@ h3 { font-size: 14px; margin: 0; font-weight: 600; }
 .seg button { padding: 4px 10px; font-size: 12px; }
 .chips button.on, .seg button.on { background: var(--text-primary); color: var(--surface-1); border-color: var(--text-primary); }
 
+.row-between { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .list { display: flex; flex-direction: column; gap: 6px; }
 .day-row { display: grid; grid-template-columns: 1.3fr 1fr 1fr 1fr; align-items: center; gap: 6px; background: var(--surface-1);
   border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; cursor: pointer; font-variant-numeric: tabular-nums; }
