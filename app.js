@@ -92,6 +92,7 @@ async function loadAll() {
     S.cfg = { ...DEFAULT_CFG, ...(cfg ? JSON.parse(cfg) : {}) };
     S.state = state ? JSON.parse(state) : {};
     S.daily = daily ? JSON.parse(daily) : [];
+    seeTemps(S.daily.flatMap(d => [d.t_in_min, d.t_in_max, d.t_set, d.t_out_min, d.t_out_max]));
     S.meter = parseCsv(meter).filter(r => r.date && num(r.index_m3) !== null).sort((a, b) => a.date.localeCompare(b.date));
     S.months.clear();
     try { localStorage.setItem('ht.cache', JSON.stringify({ cfg: S.cfg, state: S.state, daily: S.daily, meter: S.meter })); } catch {}
@@ -151,6 +152,7 @@ async function seriesBetween(a, b) {
     });
   }
   const out = we.map(w => [+w.ts, num(w.temp_out)]).filter(p => p[1] !== null).sort((x, y) => x[0] - y[0]);
+  seeTemps(tin.map(p => p[1]), tset.map(p => p[1]), out.map(p => p[1]));
   return { tin, tset, heat, out, estimated: !m.heating };
 }
 function stepAt(pts, t, hold = HOLD) {
@@ -267,7 +269,16 @@ function niceRange(vals, n = 6, floorZero = false) {
   return { min: lo, max: hi };
 }
 // Same temperature scale on every chart: -10 to 30 °C, 4 intervals (right axes use 4 intervals too).
-const T_RANGE = { min: -10, max: 30, ticks: { stepSize: 10, count: 5 } };
+// One temperature scale for every chart: fitted to the coldest and warmest values ever seen
+// (daily min/max + every intraday series loaded), only ever widens, remembered on the device.
+let T_SEEN = (() => { try { const v = JSON.parse(localStorage.getItem('ht.tseen')); if (Array.isArray(v) && v.length === 2) return v; } catch {} return [null, null]; })();
+function seeTemps(...arrs) {
+  let [lo, hi] = T_SEEN, changed = false;
+  arrs.flat().forEach(v => { v = num(v); if (v === null) return;
+    if (lo === null || v < lo) { lo = v; changed = true; } if (hi === null || v > hi) { hi = v; changed = true; } });
+  if (changed) { T_SEEN = [lo, hi]; try { localStorage.setItem('ht.tseen', JSON.stringify(T_SEEN)); } catch {} }
+}
+const tRange = () => niceRange([T_SEEN[0] ?? 0, T_SEEN[1] ?? 20], 4);
 function applyRange(axis, r) { axis.min = r.min; axis.max = r.max; if (r.ticks) Object.assign(axis.ticks, r.ticks); }
 
 // Value labels drawn above bars (fmt returns '' to skip a bar).
@@ -331,7 +342,7 @@ function timeTempChart(id, g, a, b) {
   o.interaction = { mode: 'slot30', intersect: false };
   o.scales.x = { ...o.scales.x, type: 'linear', min: a, max: b, ticks: { ...o.scales.x.ticks, stepSize: 3 * HOUR, callback: tick } };
   o.scales.y.ticks.callback = v => v + '°';
-  applyRange(o.scales.y, T_RANGE);
+  applyRange(o.scales.y, tRange());
   o.scales.y1 = { position: 'right', min: 0, max: 60, grid: { display: false }, border: { display: false },
     ticks: { color: css('--series-heat'), font: { size: 10 }, stepSize: 15, count: 5, callback: v => v }, afterFit: s => (s.width = AXIS_W) };
   o.plugins.tooltip.callbacks = { title: it => `${fClock(g.xs[it[0].dataIndex])} – ${fClock(g.xs[it[0].dataIndex] + SLOT)}`,
@@ -395,7 +406,7 @@ function renderHistory() {
   const em = energyModel(), o = baseOpts();
   const maxH = Math.max(1, ...days.map(d => d.heat_h || 0));
   o.scales.y.ticks.callback = v => v + '°';
-  applyRange(o.scales.y, T_RANGE);
+  applyRange(o.scales.y, tRange());
   o.scales.y1 = { position: 'right', grid: { display: false }, border: { display: false },
     ticks: { color: css('--series-heat'), font: { size: 10 }, callback: v => nf1.format(v) + ' h' }, afterFit: s => (s.width = AXIS_W) };
   applyRange(o.scales.y1, niceRange([maxH * 1.15], 4, true));
@@ -469,7 +480,7 @@ function renderConso() {
   applyRange(o.scales.y, niceRange(keys.map(k => groups.get(k).h * em.kw * 1.15), 4, true));
   o.scales.y1 = { position: 'right', grid: { display: false }, border: { display: false },
     ticks: { color: css('--series-out'), font: { size: 10 }, callback: v => v + '°' }, afterFit: s => (s.width = AXIS_W) };
-  applyRange(o.scales.y1, T_RANGE);
+  applyRange(o.scales.y1, tRange());
   o.plugins.tooltip.callbacks = { label: it => { const g = groups.get(keys[it.dataIndex]);
     return it.dataset.yAxisID === 'y1' ? ` Ext. moyenne : ${fT(it.parsed.y)}`
       : [` ${fKwh(it.parsed.y)} · ${fEur(eurOf(it.parsed.y))}`, ` Chauffe : ${fH(g.h)}`]; } };
