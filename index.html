@@ -62,8 +62,13 @@
   <!-- ================= HISTORY ================= -->
   <section id="view-history" class="view" hidden>
     <div class="chips" data-range="history">
-      <button data-days="7" class="on">7 j</button><button data-days="30">30 j</button>
-      <button data-days="season">Saison</button><button data-days="all">Tout</button>
+      <button data-days="7" class="on">7 j</button><button data-days="15">15 j</button>
+      <button data-days="30">30 j</button><button data-days="all">Tout</button>
+    </div>
+    <div class="day-nav" id="hist-nav">
+      <button class="btn ghost" id="hist-prev" aria-label="Période précédente">◀</button>
+      <h3 id="hist-title">–</h3>
+      <button class="btn ghost" id="hist-next" aria-label="Période suivante">▶</button>
     </div>
     <div class="card">
       <div class="card-head"><h3>Températures et chauffe par jour</h3><div class="legend" data-legend="daily"></div></div>
@@ -72,6 +77,7 @@
     </div>
     <h2>Jours <span class="hint inline">touchez un jour pour le détail</span></h2>
     <div id="day-list" class="list"></div>
+    <button id="hist-more" class="btn ghost wide" hidden>Charger plus</button>
   </section>
 
   <!-- ================= DAY DETAIL ================= -->
@@ -216,7 +222,7 @@
     </details>
     <details><summary>Détails techniques</summary><pre id="diag" class="diag">–</pre></details>
     </div>
-    <p class="hint center">Heat Tracker · v1.20</p>
+    <p class="hint center">Heat Tracker · v1.21</p>
   </section>
 </main>
 

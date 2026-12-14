@@ -11,7 +11,7 @@ const DEFAULT_CFG = { boiler_kw: 24, load_factor: 0.6, gas_price_eur_kwh: 0.12, 
   alerts: { low_in: { on: false, value: 15 }, high_in: { on: false, value: 24 }, long_heat: { on: false, value: 3 } }, mapping: { temp_in: '', temp_set: '', heating: '', heating_on_values: [] } };
 
 const S = { cfg: { ...DEFAULT_CFG }, state: {}, daily: [], meter: [], months: new Map(), charts: {},
-  view: 'now', histDays: '7', consoDays: '30', group: 'day', dayDate: null };
+  view: 'now', histDays: '7', histOffset: 0, histMore: 0, consoDays: '30', group: 'day', dayDate: null };
 
 /* ------------------------------------------------------------------ formatting */
 const nf1 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -269,7 +269,7 @@ function legendHtml(items) { return items.map(([label, color, kind]) =>
 function drawLegends() {
   $$('[data-legend="temps"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur', css('--series-in')], ['Consigne', '', 1], ['Extérieur', css('--series-out')], ['Chauffe (min/h)', css('--series-heat') + 'aa', 'band']])));
   $$('[data-legend="conso"]').forEach(el => (el.innerHTML = legendHtml([['Énergie (kWh)', css('--series-heat') + 'aa', 'band'], ['Ext. moyenne', css('--series-out')]])));
-  $$('[data-legend="daily"]').forEach(el => (el.innerHTML = legendHtml([['Int. moyenne', css('--series-in')], ['Consigne moy.', '', 1], ['Ext. moyenne', css('--series-out')], ['Chauffe (h)', css('--series-heat') + 'aa', 'band']])));
+  $$('[data-legend="daily"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur moy.', css('--series-in')], ['Consigne moy.', '', 1], ['Extérieur moy.', css('--series-out')], ['Chauffe (h)', css('--series-heat') + 'aa', 'band']])));
 }
 
 // Round axis range split into exactly n intervals, so two axes can share the same grid lines.
@@ -414,8 +414,21 @@ async function renderNow() {
   $('#today-avg').innerHTML = `${fT0(today.tin)} <small>/</small> ${fT0(today.out)}`;
 }
 
+// History window: S.histDays days ending S.histOffset days before today ('all' = everything).
+function histWindow() {
+  const all = S.daily.filter(d => d.date), first = all[0]?.date || todayIso();
+  if (S.histDays === 'all') return { days: all, start: first, end: todayIso(), first };
+  const n = +S.histDays, end = new Date(); end.setHours(0, 0, 0, 0); end.setDate(end.getDate() - S.histOffset);
+  const start = new Date(end); start.setDate(start.getDate() - (n - 1));
+  const s = isoDate(start), e = isoDate(end);
+  return { days: all.filter(d => d.date >= s && d.date <= e), start: s, end: e, first };
+}
 function renderHistory() {
-  const days = rangeDays(S.histDays);
+  const w = histWindow(), days = w.days, nav = $('#hist-nav');
+  nav.hidden = S.histDays === 'all';
+  $('#hist-title').textContent = `${fDayShort(w.start)} – ${fDayShort(w.end)}`;
+  $('#hist-next').disabled = S.histOffset <= 0;
+  $('#hist-prev').disabled = w.start <= w.first;
   const labels = days.map(d => fDayShort(d.date));
   // One chart, two axes: temperatures (lines, left, °C) and heating hours (bars, right, h).
   const em = energyModel(), o = baseOpts();
@@ -432,18 +445,20 @@ function renderHistory() {
   const ln = (label, key, color, extra = {}) => ({ type: 'line', label, data: days.map(d => d[key]), borderColor: color, backgroundColor: color,
     yAxisID: 'y', order: 0, borderWidth: 2, pointRadius: days.length > 40 ? 0 : 3, pointHoverRadius: 5, tension: 0.25, ...extra });
   put('c-hist-temp', { type: 'bar', options: o, plugins: [crosshair, barLabels(fHshort)], data: { labels, datasets: [
-    ln('Int. moyenne', 't_in', css('--series-in')),
+    ln('Intérieur moy.', 't_in', css('--series-in')),
     ln('Consigne moy.', 't_set', css('--setpoint'), { borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0 }),
-    ln('Ext. moyenne', 't_out', css('--series-out')),
+    ln('Extérieur moy.', 't_out', css('--series-out')),
     { type: 'bar', label: 'Chauffe', data: days.map(d => d.heat_h), yAxisID: 'y1', order: 1,
       backgroundColor: css('--series-heat') + 'aa', borderRadius: { topLeft: 4, topRight: 4 }, borderSkipped: 'bottom',
       maxBarThickness: 26, categoryPercentage: .8, barPercentage: .9 } ] } });
 
   $('#day-list').innerHTML = `<div class="day-row day-head"><span>Jour</span><span class="c">Int.</span><span class="c">Ext.</span><span class="c">Chauffe</span></div>` +
-    [...days].reverse().map(d => `<div class="day-row" data-date="${d.date}"><span class="d">${fDay(d.date)}</span>
+    [...days, ...(S.histMore ? S.daily.filter(d => d.date && d.date < w.start).slice(-S.histMore) : [])].sort((x, y) => y.date.localeCompare(x.date)).map(d => `<div class="day-row" data-date="${d.date}"><span class="d">${fDay(d.date)}</span>
       <span class="c">${fT0(d.t_in)}<small>${fT0(d.t_in_min)} – ${fT0(d.t_in_max)}</small></span>
       <span class="c">${fT0(d.t_out)}<small>${fT0(d.t_out_min)} – ${fT0(d.t_out_max)}</small></span>
       <span class="c">${fH(d.heat_h)}<small>${fKwh(kwhOf(d.heat_h, em))}</small>${ok(d.heat_h) ? `<small class="eur">${fEur(totalEur(kwhOf(d.heat_h, em)))}</small>` : ''}</span></div>`).join('');
+  const older = S.daily.filter(d => d.date && d.date < w.start).length;
+  $('#hist-more').hidden = !S.histMore ? older === 0 : older <= S.histMore;
 }
 
 async function renderDay() {
@@ -754,12 +769,16 @@ function bind() {
   $$('.tabs button').forEach(b => b.addEventListener('click', () => show(b.dataset.view)));
   $$('.chips[data-range] button').forEach(b => b.addEventListener('click', () => {
     const box = b.parentElement; $$('button', box).forEach(x => x.classList.toggle('on', x === b));
-    if (box.dataset.range === 'history') { S.histDays = b.dataset.days; renderHistory(); } else { S.consoDays = b.dataset.days; renderConso(); }
+    if (box.dataset.range === 'history') { S.histDays = b.dataset.days; S.histOffset = 0; S.histMore = 0; renderHistory(); } else { S.consoDays = b.dataset.days; renderConso(); }
   }));
   $$('#conso-group button').forEach(b => b.addEventListener('click', () => {
     $$('#conso-group button').forEach(x => x.classList.toggle('on', x === b)); S.group = b.dataset.g; renderConso(); }));
   $('#day-list').addEventListener('click', e => { const r = e.target.closest('[data-date]'); if (r) { S.dayDate = r.dataset.date; show('day'); } });
   $('#day-back').addEventListener('click', () => show('history'));
+  const histShift = k => { S.histOffset = Math.max(0, S.histOffset + k * (+S.histDays)); S.histMore = 0; renderHistory(); };
+  $('#hist-prev').addEventListener('click', () => histShift(1));
+  $('#hist-next').addEventListener('click', () => histShift(-1));
+  $('#hist-more').addEventListener('click', () => { S.histMore += 7; renderHistory(); });
   const shift = n => { const d = parseDate(S.dayDate); d.setDate(d.getDate() + n); S.dayDate = isoDate(d); show('day'); };
   $('#day-prev').addEventListener('click', () => shift(-1));
   $('#day-next').addEventListener('click', () => shift(1));
@@ -858,7 +877,15 @@ function bind() {
   });
 }
 
-async function refreshData() { await loadAll(); S.loadedAt = Date.now(); await show(S.view); }
+async function refreshData() { await loadAll(); S.loadedAt = Date.now(); await show(S.view); autoCollect(); }
+async function autoCollect() {
+  const last = S.state.last_run, prev = +localStorage.getItem('ht.autoRun') || 0;
+  if (LOCAL || !last || Date.now() - last < 80 * 60e3 || Date.now() - prev < 30 * 60e3) return;
+  localStorage.setItem('ht.autoRun', Date.now());
+  try { await dispatchCollect(); } catch { return; }   // token without Actions access: stay silent
+  toast('Dernier relevé ancien : nouveau relevé demandé.', 4000);
+  setTimeout(async () => { await loadAll(); S.loadedAt = Date.now(); await show(S.view); }, 100e3);
+}
 
 async function init() {
   Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
