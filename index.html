@@ -21,6 +21,7 @@
 
 <main>
   <div id="banner" class="banner" hidden></div>
+  <div id="reminder" class="reminder" hidden></div>
 
   <!-- ================= NOW ================= -->
   <section id="view-now" class="view">
@@ -153,6 +154,15 @@
       <button class="btn" type="submit">Enregistrer</button>
     </form>
 
+    <h2>Abonnement Tuya</h2>
+    <form id="tuya-form" class="card form">
+      <div id="tuya-status" class="calib">–</div>
+      <label>Fin de l'abonnement IoT Core<input name="tuya_trial_expires" type="date"></label>
+      <p class="hint">Un rappel s'affiche en haut de l'appli 21 jours avant cette date. Après chaque prolongation, reporte ici la nouvelle date.</p>
+      <details open><summary>Comment prolonger l'abonnement</summary><div class="howto" data-tuya-howto></div></details>
+      <button class="btn" type="submit">Enregistrer la date</button>
+    </form>
+
     <h2>Détection du thermostat</h2>
     <form id="map-form" class="card form">
       <label>Température intérieure<select name="temp_in"></select></label>
@@ -165,7 +175,7 @@
 
     <h2>Diagnostic</h2>
     <div class="card"><pre id="diag" class="diag">–</pre></div>
-    <p class="hint center">Heat Tracker · v1.0</p>
+    <p class="hint center">Heat Tracker · v1.1</p>
   </section>
 </main>
 

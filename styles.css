@@ -131,6 +131,15 @@ details summary { cursor: pointer; font-size: 13px; color: var(--text-secondary)
   background: color-mix(in srgb, var(--critical) 14%, var(--surface-1)); border: 1px solid color-mix(in srgb, var(--critical) 40%, transparent); }
 .banner b { color: var(--critical); }
 .banner.info { background: var(--surface-1); border-color: var(--border); }
+.reminder { margin: 10px 0 0; padding: 12px 14px; border-radius: 12px; font-size: 13px; background: var(--surface-1);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); }
+.reminder.late { border-color: color-mix(in srgb, var(--critical) 60%, transparent);
+  background: color-mix(in srgb, var(--critical) 10%, var(--surface-1)); }
+.reminder h4 { margin: 0 0 4px; font-size: 14px; }
+.reminder .btn { margin-top: 8px; }
+.howto ol { margin: 6px 0; padding-left: 20px; font-size: 13px; line-height: 1.45; }
+.howto p { font-size: 12px; color: var(--text-secondary); margin: 6px 0; }
+.howto a { color: var(--accent); }
 
 .tabs { position: fixed; bottom: 0; left: 0; right: 0; z-index: 6; display: flex; justify-content: center;
   background: color-mix(in srgb, var(--surface-1) 92%, transparent); backdrop-filter: blur(12px);

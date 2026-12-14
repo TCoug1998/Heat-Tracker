@@ -7,7 +7,7 @@ const HOUR = 3600e3, DAY = 24 * HOUR, GRID = 5 * 60e3, HOLD = 2 * HOUR;
 const LOCAL = new URLSearchParams(location.search).get('local'); // dev: read files from a folder
 const DEFAULT_ON = ['heating', 'heat', 'hot', 'open', 'opened', 'on', 'working', 'work', 'true', '1'];
 const DEFAULT_CFG = { boiler_kw: 24, load_factor: 0.6, gas_price_eur_kwh: 0.12, m3_to_kwh: 11.2, dju_base: 18,
-  use_calibration: true, mapping: { temp_in: '', temp_set: '', heating: '', heating_on_values: [] } };
+  use_calibration: true, tuya_trial_expires: '', mapping: { temp_in: '', temp_set: '', heating: '', heating_on_values: [] } };
 
 const S = { cfg: { ...DEFAULT_CFG }, state: {}, daily: [], meter: [], months: new Map(), charts: {},
   view: 'now', histDays: '7', consoDays: '30', group: 'day', dayDate: null };
@@ -424,6 +424,8 @@ function renderSettings() {
   const f = $('#conn-form'); f.owner.value = c.owner || ''; f.repo.value = c.repo || 'Heat-Tracker-Data'; f.token.value = c.token || '';
   const g = $('#cfg-form'); g.boiler_kw.value = S.cfg.boiler_kw; g.load_pct.value = Math.round(S.cfg.load_factor * 100);
   g.gas_price_eur_kwh.value = S.cfg.gas_price_eur_kwh; g.m3_to_kwh.value = S.cfg.m3_to_kwh; g.use_calibration.checked = !!S.cfg.use_calibration;
+  const tf = $('#tuya-form'); tf.tuya_trial_expires.value = S.cfg.tuya_trial_expires || '';
+  $('#tuya-status').textContent = tuyaLine(tuyaStatus());
   const raw = S.state.raw_status || {}, m = S.cfg.mapping || {}, auto = S.state.mapping || {};
   const mf = $('#map-form');
   ['temp_in', 'temp_set', 'heating'].forEach(k => {
@@ -444,6 +446,43 @@ function renderSettings() {
   ].filter(Boolean).join('\n');
 }
 
+/* ------------------------------------------------------------------ Tuya subscription reminder */
+const TUYA_REMIND_DAYS = 21;
+const TUYA_HOWTO = `<ol>
+  <li>Ouvre <a href="https://platform.tuya.com/" target="_blank" rel="noopener">platform.tuya.com</a> (ex-iot.tuya.com) et connecte-toi avec ton compte développeur Tuya.</li>
+  <li>Menu <b>Cloud → Cloud Services</b>, puis le service <b>IoT Core</b> (data center : <b>Central Europe</b>).</li>
+  <li>Onglet <b>My Subscriptions</b> : sur la ligne <b>IoT Core</b>, clique <b>Extend Trial Period</b>.</li>
+  <li>Remplis le petit formulaire (usage : projet personnel de maison connectée) et valide. La prolongation (1, 3 ou 6 mois) est en général accordée sous 1 à 2 jours ouvrés.</li>
+  <li>Vérifie la nouvelle <b>Expiration Date</b>, puis reporte-la ici dans <b>Réglages → Abonnement Tuya</b>.</li>
+</ol>
+<p>Projet Tuya : « Heat Tracker » · Smart Home · Central Europe Data Center · appareils « Thermostat » (Garza) et « Prise Thermostat » (prise chaudière).</p>
+<p>Si l'abonnement expire, les relevés du thermostat et de la prise s'arrêtent (la météo continue). Rien n'est perdu : une fois prolongé, le collecteur récupère automatiquement les 7 derniers jours d'historique Tuya.</p>`;
+
+function tuyaStatus() {
+  const exp = S.cfg.tuya_trial_expires;
+  const errExpired = (S.state.errors || []).some(e => /expired|subscription|28841002|28841101/i.test(e));
+  if (!exp) return { exp: null, days: null, errExpired, show: errExpired };
+  const end = new Date(exp + 'T00:00:00'), today = new Date(); today.setHours(0, 0, 0, 0);
+  const days = Math.round((end - today) / DAY);
+  return { exp: end, days, errExpired, show: errExpired || days <= TUYA_REMIND_DAYS };
+}
+function tuyaLine(t) {
+  if (!t.exp) return t.errExpired ? 'Abonnement Tuya expiré (date non renseignée).' : 'Date de fin non renseignée.';
+  const d = t.exp.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  if (t.days < 0) return `Abonnement Tuya expiré depuis le ${d}.`;
+  if (t.days === 0) return `L'abonnement Tuya expire aujourd'hui (${d}).`;
+  return `L'abonnement Tuya expire le ${d}, dans ${t.days} jour${t.days > 1 ? 's' : ''}.`;
+}
+function renderReminder() {
+  const t = tuyaStatus(), r = $('#reminder');
+  const late = t.errExpired || (t.days !== null && t.days <= 7);
+  r.hidden = !t.show || !!S.notConfigured;
+  r.className = 'reminder' + (late ? ' late' : '');
+  if (!r.hidden) r.innerHTML = `<h4>⏰ Renouveler l'abonnement Tuya</h4><div>${esc(tuyaLine(t))}${t.errExpired ? ' Les relevés Tuya sont bloqués.' : ''}</div>
+    <details${late ? ' open' : ''}><summary>Marche à suivre</summary><div class="howto">${TUYA_HOWTO}</div></details>
+    <button class="btn small" type="button" data-goto-tuya>C'est fait : mettre à jour la date</button>`;
+}
+
 function renderChrome() {
   const st = S.state, p = $('#freshness');
   if (st.last_run) { const stale = Date.now() - st.last_run > 75 * 60e3; p.className = 'pill ' + (stale ? 'stale' : 'ok'); p.textContent = ago(st.last_run); }
@@ -454,6 +493,7 @@ function renderChrome() {
   else if ((st.errors || []).length) html = `<b>Problème au dernier relevé</b><br>${st.errors.map(esc).join('<br>')}`;
   else if (st.last_tuya_ok && Date.now() - st.last_tuya_ok > 3 * HOUR) html = `<b>Pas de lecture Tuya depuis ${ago(st.last_tuya_ok).replace('il y a ', '')}.</b>`;
   b.hidden = !html; b.className = 'banner' + (info ? ' info' : ''); b.innerHTML = html;
+  renderReminder();
 }
 
 async function show(view) {
@@ -534,6 +574,17 @@ function bind() {
       gas_price_eur_kwh: +f.gas_price_eur_kwh.value, m3_to_kwh: +f.m3_to_kwh.value, use_calibration: f.use_calibration.checked };
     try { await writeFile('config.json', JSON.stringify(cfg, null, 1) + '\n', 'settings: boiler & tariff'); S.cfg = cfg; toast('Réglages enregistrés.'); }
     catch (err) { toast(err.message, 5000); }
+  });
+  document.querySelectorAll('[data-tuya-howto]').forEach(el => (el.innerHTML = TUYA_HOWTO));
+  $('#tuya-form').addEventListener('submit', async e => {
+    e.preventDefault(); const v = e.target.tuya_trial_expires.value;
+    const cfg = { ...S.cfg, tuya_trial_expires: v };
+    try { await writeFile('config.json', JSON.stringify(cfg, null, 1) + '\n', `settings: Tuya subscription until ${v || 'unknown'}`);
+      S.cfg = cfg; toast('Date enregistrée.'); renderSettings(); renderChrome(); }
+    catch (err) { toast(err.message, 5000); }
+  });
+  document.addEventListener('click', e => {
+    if (e.target.closest('[data-goto-tuya]')) { show('settings'); setTimeout(() => $('#tuya-form').scrollIntoView({ behavior: 'smooth' }), 50); }
   });
   $('#map-form').addEventListener('submit', async e => {
     e.preventDefault(); const f = e.target;
