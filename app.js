@@ -778,5 +778,5 @@ async function init() {
   if (S.notConfigured) return show('settings');
   await show('now');
 }
-if ('serviceWorker' in navigator && !LOCAL) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && !LOCAL) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 init();
