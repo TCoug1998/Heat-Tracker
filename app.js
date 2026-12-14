@@ -249,7 +249,7 @@ function put(id, cfg) {
 function legendHtml(items) { return items.map(([label, color, kind]) =>
   `<span><i class="${kind === 1 ? 'dash' : kind === 'band' ? 'band' : ''}" style="background:${color}"></i>${label}</span>`).join(''); }
 function drawLegends() {
-  $$('[data-legend="temps"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur', css('--series-in')], ['Consigne', '', 1], ['Extérieur', css('--series-out')], ['Chauffe (min / 30 min)', css('--series-heat') + 'aa', 'band']])));
+  $$('[data-legend="temps"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur', css('--series-in')], ['Consigne', '', 1], ['Extérieur', css('--series-out')], ['Chauffe (min/h)', css('--series-heat') + 'aa', 'band']])));
   $$('[data-legend="conso"]').forEach(el => (el.innerHTML = legendHtml([['Énergie (kWh)', css('--series-heat') + 'aa', 'band'], ['Ext. moyenne', css('--series-out')]])));
   $$('[data-legend="daily"]').forEach(el => (el.innerHTML = legendHtml([['Int. moyenne', css('--series-in')], ['Consigne moy.', '', 1], ['Ext. moyenne', css('--series-out')], ['Chauffe (h)', css('--series-heat') + 'aa', 'band']])));
 }
@@ -285,12 +285,12 @@ const fHshort = h => { if (!ok(h) || h <= 0) return ''; const m = Math.round(h *
 
 // Heating minutes per clock hour, from the 5-min grid.
 const SLOT = 30 * 60e3;
-// Heating minutes per 30-min slot, from the 5-min grid.
-function heatPerSlot(g, a, b) {
-  const s0 = Math.floor(a / SLOT) * SLOT, out = [];
-  for (let t = s0; t < b; t += SLOT) out.push({ t, min: 0, known: false });
+// Heating minutes per clock hour, from the 5-min grid.
+function heatPerHour(g, a, b) {
+  const h0 = Math.floor(a / HOUR) * HOUR, out = [];
+  for (let t = h0; t < b; t += HOUR) out.push({ t, min: 0, known: false });
   g.xs.forEach((x, i) => {
-    const k = Math.floor((x - s0) / SLOT); if (k < 0 || k >= out.length) return;
+    const k = Math.floor((x - h0) / HOUR); if (k < 0 || k >= out.length) return;
     if (g.heat[i] !== null && g.heat[i] !== undefined) out[k].known = true;
     if (g.heat[i] === 1) out[k].min += GRID / 60e3;
   });
@@ -322,22 +322,23 @@ const slotShade = { id: 'slotShade', beforeDatasetsDraw(c) {
   ctx.save(); ctx.fillStyle = css('--text-secondary'); ctx.globalAlpha = .18; ctx.fillRect(x0, top, x1 - x0, bottom - top); ctx.restore();
 } };
 
-// One chart: temperatures (left axis, °C) + heating minutes per 30-min slot (right axis, bars).
+// One chart: temperatures (left axis, °C) + heating minutes per hour (right axis, bars). Tap snaps to 30-min steps.
 function timeTempChart(id, g, a, b) {
-  const o = baseOpts(), span = b - a, slots = heatPerSlot(g, a, b);
+  const o = baseOpts(), span = b - a, hours = heatPerHour(g, a, b);
   const tick = v => { const d = new Date(v); return span > 30 * HOUR ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}` : `${pad(d.getHours())}h`; };
   o.interaction = { mode: 'slot30', intersect: false };
   o.scales.x = { ...o.scales.x, type: 'linear', min: a, max: b, ticks: { ...o.scales.x.ticks, stepSize: 3 * HOUR, callback: tick } };
   o.scales.y.ticks.callback = v => v + '°';
   applyRange(o.scales.y, niceRange([...g.tin, ...g.tset, ...g.out]));
-  o.scales.y1 = { position: 'right', min: 0, max: 30, grid: { display: false }, border: { display: false },
-    ticks: { color: css('--series-heat'), font: { size: 10 }, stepSize: 5, count: 7, callback: v => v + ' min' }, afterFit: s => (s.width = AXIS_W) };
+  o.scales.y1 = { position: 'right', min: 0, max: 60, grid: { display: false }, border: { display: false },
+    ticks: { color: css('--series-heat'), font: { size: 10 }, stepSize: 10, count: 7, callback: v => v + ' min' }, afterFit: s => (s.width = AXIS_W) };
   o.plugins.tooltip.callbacks = { title: it => `${fClock(g.xs[it[0].dataIndex])} – ${fClock(g.xs[it[0].dataIndex] + SLOT)}`,
     label: it => ` ${it.dataset.label} : ${fT(it.parsed.y)}`,
     afterBody: it => {
-      const x = g.xs[it[0].dataIndex], sl = slots.find(s => s.t === x);
-      if (!sl || !sl.known) return '';
-      const lines = [sl.min ? ` 🔥 Chauffe : ${sl.min} min sur 30` : ' Chaudière à l’arrêt'];
+      const x = g.xs[it[0].dataIndex], hr = hours.find(h => x >= h.t && x < h.t + HOUR);
+      if (!hr || !hr.known) return '';
+      const hh = t => pad(new Date(t).getHours()) + 'h';
+      const lines = [hr.min ? ` 🔥 Chauffe ${hh(hr.t)}–${hh(hr.t + HOUR)} : ${hr.min} min` : ` Chaudière à l’arrêt ${hh(hr.t)}–${hh(hr.t + HOUR)}`];
       for (let i = it[0].dataIndex; i < g.xs.length && g.xs[i] < x + SLOT; i++) {
         const run = heatRunAt(g, i);
         if (run) { lines.push(`   période ${fClock(run[0])} → ${fClock(run[1])} (${fH((run[1] - run[0]) / HOUR)})`); break; }
@@ -346,7 +347,7 @@ function timeTempChart(id, g, a, b) {
     } };
   const line = (label, data, color, extra = {}) => ({ type: 'line', label, data: g.xs.map((x, i) => ({ x, y: data[i] })), borderColor: color,
     backgroundColor: color, yAxisID: 'y', order: 0, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, spanGaps: false, tension: 0.25, ...extra });
-  const bars = { type: 'bar', label: 'Chauffe', yAxisID: 'y1', order: 1, data: slots.map(h => ({ x: h.t + SLOT / 2, y: h.min || null })),
+  const bars = { type: 'bar', label: 'Chauffe', yAxisID: 'y1', order: 1, data: hours.map(h => ({ x: h.t + HOUR / 2, y: h.min || null })),
     backgroundColor: css('--series-heat') + 'aa', borderRadius: { topLeft: 2, topRight: 2 }, borderSkipped: 'bottom',
     barPercentage: 0.9, categoryPercentage: 1, grouped: false };
   const ch = put(id, { type: 'bar', options: o, plugins: [slotShade], data: { datasets: [
