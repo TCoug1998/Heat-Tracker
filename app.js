@@ -254,6 +254,20 @@ function drawLegends() {
   $$('[data-legend="daily"]').forEach(el => (el.innerHTML = legendHtml([['Int. moyenne', css('--series-in')], ['Consigne moy.', '', 1], ['Ext. moyenne', css('--series-out')], ['Chauffe (h)', css('--series-heat') + 'aa', 'band']])));
 }
 
+// Round axis range split into exactly n intervals, so two axes can share the same grid lines.
+function niceRange(vals, n = 6, floorZero = false) {
+  const v = vals.filter(ok);
+  let lo = v.length ? Math.min(...v) : 0, hi = v.length ? Math.max(...v) : 1;
+  if (floorZero) lo = Math.min(0, lo);
+  if (hi - lo < 1e-9) hi = lo + 1;
+  for (const step of [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000]) {
+    const min = floorZero && lo >= 0 ? 0 : Math.floor(lo / step) * step;
+    if (min + n * step >= hi) return { min, max: min + n * step, ticks: { stepSize: step, count: n + 1 } };
+  }
+  return { min: lo, max: hi };
+}
+function applyRange(axis, r) { axis.min = r.min; axis.max = r.max; if (r.ticks) Object.assign(axis.ticks, r.ticks); }
+
 // Value labels drawn above bars (fmt returns '' to skip a bar).
 function barLabels(fmt) {
   return { id: 'barLabels', afterDatasetsDraw(c) {
@@ -296,8 +310,9 @@ function timeTempChart(id, g, a, b) {
   o.interaction = { mode: 'index', axis: 'x', intersect: false };
   o.scales.x = { ...o.scales.x, type: 'linear', min: a, max: b, ticks: { ...o.scales.x.ticks, stepSize: 3 * HOUR, callback: tick } };
   o.scales.y.ticks.callback = v => v + '°';
-  o.scales.y1 = { position: 'right', min: 0, max: 75, grid: { display: false }, border: { display: false },
-    ticks: { color: css('--series-heat'), font: { size: 10 }, stepSize: 15, callback: v => v <= 60 ? v + "'" : '' }, afterFit: s => (s.width = AXIS_W) };
+  applyRange(o.scales.y, niceRange([...g.tin, ...g.tset, ...g.out]));
+  o.scales.y1 = { position: 'right', min: 0, max: 60, grid: { display: false }, border: { display: false },
+    ticks: { color: css('--series-heat'), font: { size: 10 }, stepSize: 10, count: 7, callback: v => v + ' min' }, afterFit: s => (s.width = AXIS_W) };
   o.plugins.tooltip.filter = it => it.datasetIndex < 3;
   o.plugins.tooltip.callbacks = { title: it => fClock(it[0].parsed.x),
     label: it => ` ${it.dataset.label} : ${fT(it.parsed.y)}`,
@@ -338,7 +353,7 @@ function timeTempChart(id, g, a, b) {
     });
     ctx.restore();
   } };
-  put(id, { type: 'bar', options: o, plugins: [crosshair, runLabels], data: { datasets: [
+  put(id, { type: 'bar', options: o, plugins: [crosshair], data: { datasets: [
     line('Intérieur', g.tin, css('--series-in')),
     line('Consigne', g.tset, css('--setpoint'), { borderDash: [5, 4], borderWidth: 1.5, stepped: true, tension: 0 }),
     line('Extérieur', g.out, css('--series-out')),
@@ -385,8 +400,10 @@ function renderHistory() {
   const em = energyModel(), o = baseOpts();
   const maxH = Math.max(1, ...days.map(d => d.heat_h || 0));
   o.scales.y.ticks.callback = v => v + '°';
-  o.scales.y1 = { position: 'right', min: 0, suggestedMax: Math.ceil(maxH * 1.15), grid: { display: false }, border: { display: false },
-    ticks: { color: css('--series-heat'), font: { size: 10 }, callback: v => v + ' h' }, afterFit: s => (s.width = AXIS_W) };
+  applyRange(o.scales.y, niceRange(days.flatMap(d => [d.t_in, d.t_set, d.t_out])));
+  o.scales.y1 = { position: 'right', grid: { display: false }, border: { display: false },
+    ticks: { color: css('--series-heat'), font: { size: 10 }, callback: v => nf1.format(v) + ' h' }, afterFit: s => (s.width = AXIS_W) };
+  applyRange(o.scales.y1, niceRange([maxH * 1.15], 6, true));
   o.plugins.tooltip.callbacks = { title: it => fDay(days[it[0].dataIndex].date),
     label: it => it.dataset.yAxisID === 'y1'
       ? [` Chauffe : ${fH(it.parsed.y)}`, `   ≈ ${fKwh(kwhOf(it.parsed.y, em))} · ${fEur(eurOf(kwhOf(it.parsed.y, em)))}`]
@@ -454,8 +471,10 @@ function renderConso() {
   const keys = [...groups.keys()].sort();
   const o = baseOpts();
   o.scales.y.ticks.callback = v => nf0.format(v);
+  applyRange(o.scales.y, niceRange(keys.map(k => groups.get(k).h * em.kw * 1.15), 6, true));
   o.scales.y1 = { position: 'right', grid: { display: false }, border: { display: false },
-    ticks: { color: css('--series-out'), font: { size: 10 }, callback: v => v + '°' }, afterFit: s => (s.width = AXIS_W) };
+    ticks: { color: css('--series-out'), font: { size: 10 }, callback: v => nf1.format(v) + '°' }, afterFit: s => (s.width = AXIS_W) };
+  applyRange(o.scales.y1, niceRange(keys.map(k => { const g = groups.get(k); return g.tn ? g.ts / g.tn : null; })));
   o.plugins.tooltip.callbacks = { label: it => { const g = groups.get(keys[it.dataIndex]);
     return it.dataset.yAxisID === 'y1' ? ` Ext. moyenne : ${fT(it.parsed.y)}`
       : [` ${fKwh(it.parsed.y)} · ${fEur(eurOf(it.parsed.y))}`, ` Chauffe : ${fH(g.h)}`]; } };
