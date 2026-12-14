@@ -270,7 +270,7 @@ function legendHtml(items) { return items.map(([label, color, kind]) =>
   `<span><i class="${kind === 1 ? 'dash' : kind === 'band' ? 'band' : ''}" style="background:${color}"></i>${label}</span>`).join(''); }
 function drawLegends() {
   $$('[data-legend="temps"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur', css('--series-in')], ['Consigne', '', 1], ['Extérieur', css('--series-out')], ['Chauffe (min/h)', css('--series-heat') + 'aa', 'band']])));
-  $$('[data-legend="elec"]').forEach(el => (el.innerHTML = legendHtml([['Électricité (kWh)', css('--series-elec') + 'bb', 'band'], ['Extérieur moy.', css('--series-out')]])));
+  $$('[data-legend="elec"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur moy.', css('--series-in')], ['Extérieur moy.', css('--series-out')], ['Électricité (kWh)', css('--series-elec') + 'bb', 'band']])));
   $$('[data-legend="conso"]').forEach(el => (el.innerHTML = legendHtml([['Énergie (kWh)', css('--series-heat') + 'aa', 'band'], ['Ext. moyenne', css('--series-out')]])));
   $$('[data-legend="daily"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur moy.', css('--series-in')], ['Consigne moy.', '', 1], ['Extérieur moy.', css('--series-out')], ['Chauffe (h)', css('--series-heat') + 'aa', 'band']])));
 }
@@ -615,10 +615,11 @@ async function renderElec() {
     ['Talon', ok(base) ? nf0.format(base) + ' W' : '–', ok(base) ? `≈ ${fKwh(base * 24 / 1000)} / jour en continu` : 'courbe 30 min pas encore reçue'],
   ].map(([l, v, s]) => `<div class="tile"><div class="label">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
 
-  const outBy = new Map(S.daily.map(d => [d.date, d.t_out]));
+  const outBy = new Map(S.daily.map(d => [d.date, d.t_out])), inBy = new Map(S.daily.map(d => [d.date, d.t_in]));
   const groups = new Map();
-  days.forEach(d => { const k = groupKey(d.date, S.elecGroup); const o = groups.get(k) || { kwh: 0, n: 0, ts: 0, tn: 0 }; o.kwh += d.kwh; o.n++;
-    const t = outBy.get(d.date); if (ok(t)) { o.ts += t; o.tn++; } groups.set(k, o); });
+  days.forEach(d => { const k = groupKey(d.date, S.elecGroup); const o = groups.get(k) || { kwh: 0, n: 0, ts: 0, tn: 0, is: 0, in: 0 }; o.kwh += d.kwh; o.n++;
+    const t = outBy.get(d.date); if (ok(t)) { o.ts += t; o.tn++; }
+    const ti = inBy.get(d.date); if (ok(ti)) { o.is += ti; o.in++; } groups.set(k, o); });
   const keys = [...groups.keys()].sort(), o = baseOpts(), tr = tRange();
   o.scales.y.ticks.callback = v => nf0.format(v);
   applyRange(o.scales.y, niceRange(keys.map(k => groups.get(k).kwh * 1.15), tr.n, true));
@@ -626,8 +627,10 @@ async function renderElec() {
     ticks: { color: css('--series-out'), font: { size: 10 }, callback: v => v + '°' }, afterFit: s => (s.width = AXIS_W) };
   applyRange(o.scales.y1, tr);
   o.plugins.tooltip.callbacks = { label: it => { const g = groups.get(keys[it.dataIndex]);
-    return it.dataset.yAxisID === 'y1' ? ` Extérieur moy. : ${fT(it.parsed.y)}` : ` ${fKwh(it.parsed.y)} · ${fEur(elecEur(it.parsed.y, g.n))}`; } };
+    return it.dataset.yAxisID === 'y1' ? ` ${it.dataset.label} : ${fT(it.parsed.y)}` : ` ${fKwh(it.parsed.y)} · ${fEur(elecEur(it.parsed.y, g.n))}`; } };
   put('c-elec', { type: 'bar', options: o, plugins: [crosshair, barLabels(v => v > 0 ? (v < 100 ? nf1 : nf0).format(v) : '')], data: { labels: keys.map(k => groupLabel(k, S.elecGroup)), datasets: [
+    { type: 'line', label: 'Intérieur moy.', yAxisID: 'y1', order: 0, data: keys.map(k => { const g = groups.get(k); return g.in ? g.is / g.in : null; }),
+      borderColor: css('--series-in'), backgroundColor: css('--series-in'), borderWidth: 2, pointRadius: keys.length > 40 ? 0 : 3, tension: 0.25, spanGaps: true },
     { type: 'line', label: 'Extérieur moy.', yAxisID: 'y1', order: 0, data: keys.map(k => { const g = groups.get(k); return g.tn ? g.ts / g.tn : null; }),
       borderColor: css('--series-out'), backgroundColor: css('--series-out'), borderWidth: 2, pointRadius: keys.length > 40 ? 0 : 3, tension: 0.25 },
     { type: 'bar', label: 'kWh', yAxisID: 'y', order: 1, data: keys.map(k => groups.get(k).kwh), backgroundColor: css('--series-elec') + 'bb',
