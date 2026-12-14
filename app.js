@@ -10,7 +10,7 @@ const DEFAULT_CFG = { boiler_kw: 24, load_factor: 0.6, gas_price_eur_kwh: 0.12, 
   use_calibration: true, tuya_trial_expires: '', reminders: [], subscription_eur_year: 0, car_kwh: 0, elec_price_eur_kwh: 0, elec_subscription_eur_year: 0,
   alerts: { low_in: { on: false, value: 15 }, high_in: { on: false, value: 24 }, long_heat: { on: false, value: 3 } }, mapping: { temp_in: '', temp_set: '', heating: '', heating_on_values: [] } };
 
-const S = { cfg: { ...DEFAULT_CFG }, state: {}, daily: [], meter: [], elecDaily: [], energy: 'gas', elecGroup: 'day', months: new Map(), charts: {},
+const S = { cfg: { ...DEFAULT_CFG }, state: {}, daily: [], meter: [], elecDaily: [], weatherDaily: [], energy: 'gas', elecGroup: 'day', months: new Map(), charts: {},
   view: 'now', histDays: '7', histOffset: 0, histMore: 0, consoDays: '30', group: 'day', dayDate: null };
 
 /* ------------------------------------------------------------------ formatting */
@@ -100,17 +100,18 @@ const num = v => (v === '' || v === undefined || v === null) ? null : (Number.is
 
 async function loadAll() {
   try {
-    const [cfg, state, daily, meter, elec] = await Promise.all([
+    const [cfg, state, daily, meter, elec, wd] = await Promise.all([
       readFile('config.json'), readFile('data/state.json'), readFile('data/daily.json'), readFile('data/meter.csv'),
-      readFile('data/elec_daily.csv').catch(() => null)]);
+      readFile('data/elec_daily.csv').catch(() => null), readFile('data/weather_daily.csv').catch(() => null)]);
     S.elecDaily = parseCsv(elec).filter(r => r.date && num(r.kwh) !== null).map(r => ({ date: r.date, kwh: num(r.kwh) }));
+    S.weatherDaily = parseCsv(wd).filter(r => r.date && num(r.t_out) !== null).map(r => ({ date: r.date, t_out: num(r.t_out) }));
     S.cfg = { ...DEFAULT_CFG, ...(cfg ? JSON.parse(cfg) : {}) };
     S.state = state ? JSON.parse(state) : {};
     S.daily = daily ? JSON.parse(daily) : [];
     seeTemps(S.daily.flatMap(d => [d.t_in_min, d.t_in_max, d.t_out_min, d.t_out_max]));
     S.meter = parseCsv(meter).filter(r => r.date && num(r.index_m3) !== null).sort((a, b) => a.date.localeCompare(b.date));
     S.months.clear();
-    try { localStorage.setItem('ht.cache', JSON.stringify({ cfg: S.cfg, state: S.state, daily: S.daily, meter: S.meter, elecDaily: S.elecDaily })); } catch {}
+    try { localStorage.setItem('ht.cache', JSON.stringify({ cfg: S.cfg, state: S.state, daily: S.daily, meter: S.meter, elecDaily: S.elecDaily, weatherDaily: S.weatherDaily })); } catch {}
     S.offline = false;
   } catch (e) {
     if (e.message === 'not-configured') { S.notConfigured = true; return; }
@@ -615,7 +616,8 @@ async function renderElec() {
     ['Talon', ok(base) ? nf0.format(base) + ' W' : '–', ok(base) ? `≈ ${fKwh(base * 24 / 1000)} / jour en continu` : 'courbe 30 min pas encore reçue'],
   ].map(([l, v, s]) => `<div class="tile"><div class="label">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
 
-  const outBy = new Map(S.daily.map(d => [d.date, d.t_out])), inBy = new Map(S.daily.map(d => [d.date, d.t_in]));
+  // Outdoor mean: hourly weather of the collector when it exists, otherwise the Open-Meteo archive backfill.
+  const outBy = new Map([...S.weatherDaily.map(d => [d.date, d.t_out]), ...S.daily.filter(d => ok(d.t_out)).map(d => [d.date, d.t_out])]), inBy = new Map(S.daily.map(d => [d.date, d.t_in]));
   const groups = new Map();
   days.forEach(d => { const k = groupKey(d.date, S.elecGroup); const o = groups.get(k) || { kwh: 0, n: 0, ts: 0, tn: 0, is: 0, in: 0 }; o.kwh += d.kwh; o.n++;
     const t = outBy.get(d.date); if (ok(t)) { o.ts += t; o.tn++; }
