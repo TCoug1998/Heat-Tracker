@@ -136,6 +136,11 @@ details summary { cursor: pointer; font-size: 13px; color: var(--text-secondary)
 .reminder.late { border-color: color-mix(in srgb, var(--critical) 60%, transparent);
   background: color-mix(in srgb, var(--critical) 10%, var(--surface-1)); }
 .reminder h4 { margin: 0 0 4px; font-size: 14px; }
+.reminder + .reminder { margin-top: 8px; }
+.reminder .rem-text { white-space: pre-line; }
+.rem-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.rem-row:last-child { border-bottom: 0; }
+.rem-row .due { color: var(--accent); font-weight: 600; }
 .reminder .btn { margin-top: 8px; }
 .howto ol { margin: 6px 0; padding-left: 20px; font-size: 13px; line-height: 1.45; }
 .howto p { font-size: 12px; color: var(--text-secondary); margin: 6px 0; }

@@ -7,7 +7,7 @@ const HOUR = 3600e3, DAY = 24 * HOUR, GRID = 5 * 60e3, HOLD = 2 * HOUR;
 const LOCAL = new URLSearchParams(location.search).get('local'); // dev: read files from a folder
 const DEFAULT_ON = ['heating', 'heat', 'hot', 'open', 'opened', 'on', 'working', 'work', 'true', '1'];
 const DEFAULT_CFG = { boiler_kw: 24, load_factor: 0.6, gas_price_eur_kwh: 0.12, m3_to_kwh: 11.2, dju_base: 18,
-  use_calibration: true, tuya_trial_expires: '', mapping: { temp_in: '', temp_set: '', heating: '', heating_on_values: [] } };
+  use_calibration: true, tuya_trial_expires: '', reminders: [], mapping: { temp_in: '', temp_set: '', heating: '', heating_on_values: [] } };
 
 const S = { cfg: { ...DEFAULT_CFG }, state: {}, daily: [], meter: [], months: new Map(), charts: {},
   view: 'now', histDays: '7', consoDays: '30', group: 'day', dayDate: null };
@@ -424,6 +424,7 @@ function renderSettings() {
   const f = $('#conn-form'); f.owner.value = c.owner || ''; f.repo.value = c.repo || 'Heat-Tracker-Data'; f.token.value = c.token || '';
   const g = $('#cfg-form'); g.boiler_kw.value = S.cfg.boiler_kw; g.load_pct.value = Math.round(S.cfg.load_factor * 100);
   g.gas_price_eur_kwh.value = S.cfg.gas_price_eur_kwh; g.m3_to_kwh.value = S.cfg.m3_to_kwh; g.use_calibration.checked = !!S.cfg.use_calibration;
+  renderReminderList();
   const tf = $('#tuya-form'); tf.tuya_trial_expires.value = S.cfg.tuya_trial_expires || '';
   $('#tuya-status').textContent = tuyaLine(tuyaStatus());
   const raw = S.state.raw_status || {}, m = S.cfg.mapping || {}, auto = S.state.mapping || {};
@@ -473,14 +474,37 @@ function tuyaLine(t) {
   if (t.days === 0) return `L'abonnement Tuya expire aujourd'hui (${d}).`;
   return `L'abonnement Tuya expire le ${d}, dans ${t.days} jour${t.days > 1 ? 's' : ''}.`;
 }
+const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const reminders = () => (Array.isArray(S.cfg.reminders) ? S.cfg.reminders : []).filter(r => r && r.date && r.title);
+
 function renderReminder() {
-  const t = tuyaStatus(), r = $('#reminder');
-  const late = t.errExpired || (t.days !== null && t.days <= 7);
-  r.hidden = !t.show || !!S.notConfigured;
-  r.className = 'reminder' + (late ? ' late' : '');
-  if (!r.hidden) r.innerHTML = `<h4>⏰ Renouveler l'abonnement Tuya</h4><div>${esc(tuyaLine(t))}${t.errExpired ? ' Les relevés Tuya sont bloqués.' : ''}</div>
-    <details${late ? ' open' : ''}><summary>Marche à suivre</summary><div class="howto">${TUYA_HOWTO}</div></details>
-    <button class="btn small" type="button" data-goto-tuya>C'est fait : mettre à jour la date</button>`;
+  const r = $('#reminder'), cards = [];
+  const t = tuyaStatus();
+  if (t.show) {
+    const late = t.errExpired || (t.days !== null && t.days <= 7);
+    cards.push(`<div class="reminder${late ? ' late' : ''}"><h4>⏰ Renouveler l'abonnement Tuya</h4><div>${esc(tuyaLine(t))}${t.errExpired ? ' Les relevés Tuya sont bloqués.' : ''}</div>
+      <details${late ? ' open' : ''}><summary>Marche à suivre</summary><div class="howto">${TUYA_HOWTO}</div></details>
+      <button class="btn small" type="button" data-goto-tuya>C'est fait : mettre à jour la date</button></div>`);
+  }
+  const today = todayIso();
+  reminders().filter(x => x.date <= today).sort((a, b) => a.date.localeCompare(b.date)).forEach(x => {
+    cards.push(`<div class="reminder"><h4>📌 ${esc(x.title)}</h4>${x.text ? `<div class="rem-text">${esc(x.text)}</div>` : ''}
+      <button class="btn small" type="button" data-rem-done="${esc(x.id)}">Fait</button></div>`);
+  });
+  r.hidden = !cards.length || !!S.notConfigured;
+  r.className = '';
+  r.innerHTML = cards.join('');
+}
+function renderReminderList() {
+  const today = todayIso(), list = reminders().sort((a, b) => a.date.localeCompare(b.date));
+  $('#rem-list').innerHTML = list.length ? list.map(x => `<div class="rem-row"><span><span class="${x.date <= today ? 'due' : ''}">${fDay(x.date)}</span> · ${esc(x.title)}</span>
+    <button class="btn ghost small" type="button" data-rem-done="${esc(x.id)}" aria-label="Supprimer le rappel">✕</button></div>`).join('')
+    : '<p class="hint">Aucun rappel.</p>';
+}
+async function saveReminders(list, message) {
+  const cfg = { ...S.cfg, reminders: list };
+  await writeFile('config.json', JSON.stringify(cfg, null, 1) + '\n', message);
+  S.cfg = cfg; renderChrome(); renderReminderList();
 }
 
 function renderChrome() {
@@ -582,6 +606,20 @@ function bind() {
     try { await writeFile('config.json', JSON.stringify(cfg, null, 1) + '\n', `settings: Tuya subscription until ${v || 'unknown'}`);
       S.cfg = cfg; toast('Date enregistrée.'); renderSettings(); renderChrome(); }
     catch (err) { toast(err.message, 5000); }
+  });
+  $('#rem-form').addEventListener('submit', async e => {
+    e.preventDefault(); const f = e.target;
+    const item = { id: 'r' + Date.now().toString(36), date: f.date.value, title: f.title.value.trim(), text: '' };
+    try { await saveReminders([...reminders(), item], `reminder: ${item.date}`); f.reset(); toast('Rappel ajouté.'); }
+    catch (err) { toast(err.message, 5000); }
+  });
+  document.addEventListener('click', async e => {
+    const done = e.target.closest('[data-rem-done]');
+    if (done) {
+      const id = done.dataset.remDone;
+      try { await saveReminders(reminders().filter(x => x.id !== id), `reminder done: ${id}`); toast('Rappel retiré.'); }
+      catch (err) { toast(err.message, 5000); }
+    }
   });
   document.addEventListener('click', e => {
     if (e.target.closest('[data-goto-tuya]')) { show('settings'); setTimeout(() => $('#tuya-form').scrollIntoView({ behavior: 'smooth' }), 50); }
