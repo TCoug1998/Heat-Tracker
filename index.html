@@ -62,12 +62,9 @@
       <button data-days="season">Saison</button><button data-days="all">Tout</button>
     </div>
     <div class="card">
-      <div class="card-head"><h3>Températures moyennes par jour</h3><div class="legend" data-legend="daily"></div></div>
-      <div class="chart h220"><canvas id="c-hist-temp"></canvas></div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h3>Heures de chauffe par jour</h3></div>
-      <div class="chart h180"><canvas id="c-hist-heat"></canvas></div>
+      <div class="card-head"><h3>Températures et chauffe par jour</h3><div class="legend" data-legend="daily"></div></div>
+      <div class="axis-units"><span>°C</span><span>heures de chauffe</span></div>
+      <div class="chart h280"><canvas id="c-hist-temp"></canvas></div>
     </div>
     <h2>Jours <span class="hint inline">touchez un jour pour le détail</span></h2>
     <div id="day-list" class="list"></div>
@@ -182,7 +179,7 @@
 
     <h2>Diagnostic</h2>
     <div class="card"><pre id="diag" class="diag">–</pre></div>
-    <p class="hint center">Heat Tracker · v1.3</p>
+    <p class="hint center">Heat Tracker · v1.4</p>
   </section>
 </main>
 

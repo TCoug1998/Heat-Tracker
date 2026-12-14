@@ -250,7 +250,7 @@ function legendHtml(items) { return items.map(([label, color, kind]) =>
   `<span><i class="${kind === 1 ? 'dash' : kind === 'band' ? 'band' : ''}" style="background:${color}"></i>${label}</span>`).join(''); }
 function drawLegends() {
   $$('[data-legend="temps"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur', css('--series-in')], ['Consigne', '', 1], ['Extérieur', css('--series-out')], ['Chauffe', css('--series-heat') + '55', 'band']])));
-  $$('[data-legend="daily"]').forEach(el => (el.innerHTML = legendHtml([['Int. moyenne', css('--series-in')], ['Consigne moy.', '', 1], ['Ext. moyenne', css('--series-out')]])));
+  $$('[data-legend="daily"]').forEach(el => (el.innerHTML = legendHtml([['Int. moyenne', css('--series-in')], ['Consigne moy.', '', 1], ['Ext. moyenne', css('--series-out')], ['Chauffe (h)', css('--series-heat') + 'aa', 'band']])));
 }
 
 function timeTempChart(id, g, a, b) {
@@ -326,22 +326,25 @@ async function renderNow() {
 function renderHistory() {
   const days = rangeDays(S.histDays);
   const labels = days.map(d => fDayShort(d.date));
-  const o = baseOpts();
-  o.plugins.tooltip.callbacks = { title: it => fDay(days[it[0].dataIndex].date), label: it => ` ${it.dataset.label} : ${fT(it.parsed.y)}` };
-  const ln = (label, key, color, extra = {}) => ({ label, data: days.map(d => d[key]), borderColor: color, backgroundColor: color,
-    borderWidth: 2, pointRadius: days.length > 40 ? 0 : 3, pointHoverRadius: 5, tension: 0.25, ...extra });
-  put('c-hist-temp', { type: 'line', options: o, plugins: [crosshair], data: { labels, datasets: [
+  // One chart, two axes: temperatures (lines, left, °C) and heating hours (bars, right, h).
+  const em = energyModel(), o = baseOpts();
+  const maxH = Math.max(1, ...days.map(d => d.heat_h || 0));
+  o.scales.y.ticks.callback = v => v + '°';
+  o.scales.y1 = { position: 'right', min: 0, suggestedMax: Math.ceil(maxH * 1.15), grid: { display: false }, border: { display: false },
+    ticks: { color: css('--series-heat'), font: { size: 10 }, callback: v => v + ' h' }, afterFit: s => (s.width = AXIS_W) };
+  o.plugins.tooltip.callbacks = { title: it => fDay(days[it[0].dataIndex].date),
+    label: it => it.dataset.yAxisID === 'y1'
+      ? [` Chauffe : ${fH(it.parsed.y)}`, `   ≈ ${fKwh(kwhOf(it.parsed.y, em))} · ${fEur(eurOf(kwhOf(it.parsed.y, em)))}`]
+      : ` ${it.dataset.label} : ${fT(it.parsed.y)}` };
+  const ln = (label, key, color, extra = {}) => ({ type: 'line', label, data: days.map(d => d[key]), borderColor: color, backgroundColor: color,
+    yAxisID: 'y', order: 0, borderWidth: 2, pointRadius: days.length > 40 ? 0 : 3, pointHoverRadius: 5, tension: 0.25, ...extra });
+  put('c-hist-temp', { type: 'bar', options: o, plugins: [crosshair], data: { labels, datasets: [
     ln('Int. moyenne', 't_in', css('--series-in')),
     ln('Consigne moy.', 't_set', css('--setpoint'), { borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0 }),
-    ln('Ext. moyenne', 't_out', css('--series-out')) ] } });
-
-  const em = energyModel(), hb = baseOpts();
-  hb.scales.y.ticks.callback = v => v + ' h';
-  hb.plugins.tooltip.callbacks = { title: it => fDay(days[it[0].dataIndex].date),
-    label: it => [` Chauffe : ${fH(it.parsed.y)}`, ` ≈ ${fKwh(kwhOf(it.parsed.y, em))} · ${fEur(eurOf(kwhOf(it.parsed.y, em)))}`] };
-  put('c-hist-heat', { type: 'bar', options: hb, data: { labels, datasets: [{ label: 'Chauffe', data: days.map(d => d.heat_h),
-    backgroundColor: css('--series-heat'), borderRadius: { topLeft: 4, topRight: 4 }, borderSkipped: 'bottom',
-    maxBarThickness: 22, categoryPercentage: .8, barPercentage: .9 }] } });
+    ln('Ext. moyenne', 't_out', css('--series-out')),
+    { type: 'bar', label: 'Chauffe', data: days.map(d => d.heat_h), yAxisID: 'y1', order: 1,
+      backgroundColor: css('--series-heat') + 'aa', borderRadius: { topLeft: 4, topRight: 4 }, borderSkipped: 'bottom',
+      maxBarThickness: 26, categoryPercentage: .8, barPercentage: .9 } ] } });
 
   $('#day-list').innerHTML = `<div class="day-row day-head"><span>Jour</span><span class="c">Int.</span><span class="c">Ext.</span><span class="c">Chauffe</span></div>` +
     [...days].reverse().map(d => `<div class="day-row" data-date="${d.date}"><span class="d">${fDay(d.date)}</span>
