@@ -543,6 +543,9 @@ function groupLabel(k, g) {
 function renderConso() {
   $('#conso-gas').hidden = S.energy !== 'gas'; $('#conso-elec').hidden = S.energy !== 'elec'; $('#conso-total').hidden = S.energy !== 'total';
   $$('#energy-seg button').forEach(b => b.classList.toggle('on', b.dataset.energy === S.energy));
+  // Range chips sit next to what they drive: in Total, under the usage card (which has its own month/year period).
+  const chips = $('.chips[data-range="conso"]');
+  if (S.energy === 'total') $('#total-tiles').before(chips); else $('#energy-seg').after(chips);
   if (S.energy === 'elec') { renderElec(); return; }
   if (S.energy === 'total') { renderTotal(); return; }
   const days = rangeDays(S.consoDays).filter(d => ok(d.heat_h)), em = energyModel();
