@@ -114,6 +114,19 @@
       <button data-days="season">Saison</button><button data-days="all">Tout</button>
     </div>
     <div id="conso-total">
+      <div class="card" id="usage-card">
+        <div class="card-head"><h3>Répartition par usage</h3>
+          <div class="seg" id="usage-mode"><button data-m="month" class="on">Mois</button><button data-m="year">Année</button></div></div>
+        <div class="day-nav">
+          <button class="btn ghost" id="usage-prev" aria-label="Période précédente">◀</button>
+          <h3 id="usage-title">–</h3>
+          <button class="btn ghost" id="usage-next" aria-label="Période suivante">▶</button>
+        </div>
+        <div class="usage-ring" id="usage-ring"><canvas id="c-usage"></canvas>
+          <div class="usage-center"><b id="usage-total">–</b><span id="usage-temp"></span></div></div>
+        <div class="seg usage-unit" id="usage-unit"><button data-u="eur" class="on">€</button><button data-u="kwh">kWh</button></div>
+        <div id="usage-list"></div>
+      </div>
       <div class="grid4" id="total-tiles"></div>
       <div class="card" id="total-empty" hidden><p class="hint">Pas encore de jour où les deux compteurs (gaz et électricité) sont connus sur cette période.</p></div>
       <div class="card" id="total-chart-card">
@@ -197,6 +210,13 @@
   </section>
 
   <!-- ================= SETTINGS ================= -->
+  <!-- ================= HOUSE ================= -->
+  <section id="view-house" class="view" hidden>
+    <p class="hint">Contrats, compteurs et équipements de la maison, au même endroit. Ces informations restent dans ton dépôt de données privé.</p>
+    <div id="house-list"></div>
+    <button id="house-add" class="btn ghost wide">Ajouter un équipement</button>
+  </section>
+
   <section id="view-settings" class="view" hidden>
     <h2>Affichage</h2>
     <div class="card row-between">
@@ -275,7 +295,7 @@
     </details>
     <details><summary>Détails techniques</summary><pre id="diag" class="diag">–</pre></details>
     </div>
-    <p class="hint center">Heat Tracker · v1.27</p>
+    <p class="hint center">Heat Tracker · v1.28</p>
   </section>
 </main>
 
@@ -283,6 +303,7 @@
   <button data-view="now" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2.5"/></svg>Maintenant</button>
   <button data-view="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Historique</button>
   <button data-view="conso"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Conso</button>
+  <button data-view="house"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 4l9 7M5 10v10h14V10M10 20v-6h4v6"/></svg>Maison</button>
   <button data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>Réglages</button>
 </nav>
 

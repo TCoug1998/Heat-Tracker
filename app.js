@@ -10,7 +10,7 @@ const DEFAULT_CFG = { boiler_kw: 24, load_factor: 0.6, gas_price_eur_kwh: 0.12, 
   use_calibration: true, tuya_trial_expires: '', reminders: [], subscription_eur_year: 0, car_kwh: 0, elec_price_eur_kwh: 0, elec_subscription_eur_year: 0,
   alerts: { low_in: { on: false, value: 15 }, high_in: { on: false, value: 24 }, long_heat: { on: false, value: 3 } }, mapping: { temp_in: '', temp_set: '', heating: '', heating_on_values: [] } };
 
-const S = { cfg: { ...DEFAULT_CFG }, state: {}, daily: [], meter: [], elecDaily: [], weatherDaily: [], gasDaily: [], energy: 'total', elecGroup: 'day', totalGroup: 'day', totalUnit: 'eur', months: new Map(), charts: {},
+const S = { cfg: { ...DEFAULT_CFG }, state: {}, daily: [], meter: [], elecDaily: [], weatherDaily: [], gasDaily: [], energy: 'total', elecGroup: 'day', totalGroup: 'day', totalUnit: 'eur', usageMode: 'month', usageMonth: new Date().toISOString().slice(0, 7), usageUnit: 'eur', house: null, houseEdit: null, months: new Map(), charts: {},
   view: 'now', histDays: '7', histOffset: 0, histMore: 0, consoDays: '30', group: 'day', dayDate: null };
 
 /* ------------------------------------------------------------------ formatting */
@@ -719,6 +719,7 @@ function stackTotals(fmt) {
   } };
 }
 function renderTotal() {
+  renderUsage().catch(e => console.error(e));
   const em = energyModel(), start = rangeStart(S.consoDays), rows = totalRows(start, tomorrowIso(), em), n = rows.length;
   const sum = k => rows.reduce((s, d) => s + d[k], 0);
   const G = sum('geur'), E = sum('eeur'), gk = sum('kwh'), ek = sum('ekwh'), T = G + E;
@@ -785,6 +786,149 @@ function renderTotal() {
     ${row('Gaz / jour', a.g, b.g, fEur)}${row('Électricité / jour', a.e, b.e, fEur)}${row('<b>Total / jour</b>', a.t, b.t, fEur)}
     ${row('Énergie / jour', a.k, b.k, fKwh)}${row('Ext. moyenne', a.out, b.out, fT0, 'up')}</table>`;
 }
+/* ------------------------------------------------------------------ house: contracts, meters, equipment */
+const HOUSE_GROUPS = ['Contrats', 'Compteurs', 'Chauffage', 'Électroménager et multimédia', 'Maison connectée', 'Autres'];
+async function loadHouse() {
+  if (S.house) return S.house;
+  const t = await readFile('house.json').catch(() => null);
+  S.house = t ? JSON.parse(t) : { items: [] };
+  return S.house;
+}
+async function saveHouse(msg) { await writeFile('house.json', JSON.stringify(S.house, null, 1) + '\n', msg); }
+function houseAuto(it) {
+  if (it.auto === 'elec') return [['Prix', `${nf5.format(+S.cfg.elec_price_eur_kwh || 0)} € TTC / kWh`], ['Abonnement', `${nf2.format((+S.cfg.elec_subscription_eur_year || 0) / 12)} € TTC / mois`]];
+  if (it.auto === 'gas') return [['Prix', `${nf5.format(+S.cfg.gas_price_eur_kwh || 0)} € TTC / kWh`], ['Abonnement', `${nf2.format((+S.cfg.subscription_eur_year || 0) / 12)} € TTC / mois`]];
+  return [];
+}
+async function renderHouse() {
+  const box = $('#house-list');
+  try { await loadHouse(); } catch (e) { box.innerHTML = `<p class="hint">${esc(e.message)}</p>`; return; }
+  const items = S.house.items || [], groups = [...new Set([...HOUSE_GROUPS, ...items.map(i => i.group)])];
+  box.innerHTML = groups.filter(g => items.some(i => i.group === g)).map(g => `<h2>${esc(g)}</h2>` + items.filter(i => i.group === g).map(it => {
+    if (S.houseEdit === it.id) return houseForm(it, groups);
+    const rows = [...(it.fields || []), ...houseAuto(it)];
+    return `<div class="card house-card"><div class="card-head"><h3>${esc(it.title)}</h3><button class="btn ghost small" data-edit="${esc(it.id)}">Modifier</button></div>
+      ${rows.length ? `<dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}
+      ${it.notes ? `<p class="hint">${esc(it.notes).replace(/\n/g, '<br>')}</p>` : ''}</div>`;
+  }).join('')).join('') + (S.houseEdit === 'new' ? houseForm({ id: 'new', group: 'Autres', title: '', fields: [], notes: '' }, groups) : '');
+  $('#house-add').hidden = S.houseEdit === 'new';
+}
+function houseForm(it, groups) {
+  return `<form class="card form house-form" data-id="${esc(it.id)}">
+    <label>Nom<input name="title" required value="${esc(it.title)}"></label>
+    <label>Rubrique<input name="group" list="house-groups" value="${esc(it.group)}"></label>
+    <datalist id="house-groups">${groups.map(g => `<option value="${esc(g)}">`).join('')}</datalist>
+    <label>Informations <span class="hint inline">une par ligne : Nom : valeur</span><textarea name="fields" rows="7">${esc((it.fields || []).map(([k, v]) => `${k} : ${v}`).join('\n'))}</textarea></label>
+    <label>Notes<textarea name="notes" rows="3">${esc(it.notes || '')}</textarea></label>
+    <div class="row-actions"><button class="btn" type="submit">Enregistrer</button><button class="btn ghost" type="button" data-cancel>Annuler</button>
+      ${it.id !== 'new' ? '<button class="btn ghost danger" type="button" data-delete>Supprimer</button>' : ''}</div></form>`;
+}
+function houseEvents() {
+  const box = $('#house-list');
+  box.addEventListener('click', async e => {
+    const ed = e.target.closest('[data-edit]'); if (ed) { S.houseEdit = ed.dataset.edit; renderHouse(); return; }
+    if (e.target.closest('[data-cancel]')) { S.houseEdit = null; renderHouse(); return; }
+    if (e.target.closest('[data-delete]')) {
+      const id = e.target.closest('form').dataset.id, it = S.house.items.find(i => i.id === id);
+      if (!it || !confirm(`Supprimer « ${it.title} » ?`)) return;
+      const before = S.house.items; S.house.items = before.filter(i => i.id !== id);
+      try { await saveHouse('house: remove ' + it.title); S.houseEdit = null; renderHouse(); toast('Supprimé.'); }
+      catch (err) { S.house.items = before; toast(err.message, 5000); }
+    }
+  });
+  box.addEventListener('submit', async e => {
+    e.preventDefault(); const f = e.target, id = f.dataset.id;
+    const fields = f.fields.value.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const i = l.indexOf(':'); return i > 0 ? [l.slice(0, i).trim(), l.slice(i + 1).trim()] : ['', l]; });
+    const data = { title: f.title.value.trim(), group: f.group.value.trim() || 'Autres', fields, notes: f.notes.value.trim() };
+    const before = JSON.parse(JSON.stringify(S.house));
+    if (id === 'new') S.house.items.push({ id: 'h' + Date.now().toString(36), ...data });
+    else Object.assign(S.house.items.find(i => i.id === id), data);
+    try { await saveHouse('house: ' + data.title); S.houseEdit = null; renderHouse(); toast('Enregistré.'); }
+    catch (err) { S.house = before; toast(err.message, 5000); }
+  });
+  $('#house-add').addEventListener('click', () => { S.houseEdit = 'new'; renderHouse(); });
+}
+
+/* ------------------------------------------------------------------ usage breakdown */
+// Gas used without heating (hot water + cooking): median of the summer days measured by GRDF.
+function gasBaseKwh() {
+  const v = S.gasDaily.filter(d => /-0[6-9]-/.test(d.date)).map(d => d.kwh).sort((a, b) => a - b);
+  return v.length >= 20 ? v[Math.floor(v.length / 2)] : 2;
+}
+function usagePeriod() {
+  if (S.usageMode === 'year') { const y = +S.usageMonth.slice(0, 4); return { from: `${y}-01-01`, to: `${y + 1}-01-01`, label: String(y) }; }
+  const [y, m] = S.usageMonth.split('-').map(Number);
+  return { from: `${S.usageMonth}-01`, to: isoDate(new Date(y, m, 1)),
+    label: new Date(y, m - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }).replace(/^./, c => c.toUpperCase()) };
+}
+// Electricity split from the 30-min Linky curve: base load (always on), big appliances (more than 800 W above
+// the base load for half an hour: oven, hob, washing), the rest (lighting, multimedia, small use).
+async function elecSplit(from, to, days) {
+  const a = +parseDate(from), b = +parseDate(to), keys = new Set([monthKey(Date.now() - 14 * DAY), monthKey(Date.now())]);
+  for (let t = a; t < b; t += 27 * DAY) keys.add(monthKey(t));
+  keys.add(monthKey(b - 1));
+  const curve = (await Promise.all([...keys].map(getMonth))).flatMap(p => p.elec || []).map(r => [+r.ts, +r.w]).filter(r => Number.isFinite(r[1]));
+  if (curve.length < 48) return null;
+  const p10 = w => { const s = [...w].sort((x, y) => x - y); return s[Math.floor(s.length * 0.1)]; };
+  const inP = curve.filter(([t]) => t >= a && t < b);
+  const base = p10(inP.length >= 48 * 5 ? inP.map(r => r[1]) : curve.map(r => r[1]));
+  const byDay = new Map();
+  curve.forEach(([t, w]) => { const k = isoDate(new Date(t)); const o = byDay.get(k) || { big: 0, n: 0 }; o.n++;
+    if (w - base > 800) o.big += (w - base) * 0.5 / 1000; byDay.set(k, o); });
+  let ratioBig = 0, ratioN = 0;
+  byDay.forEach((o, k) => { if (o.n >= 44) { const d = S.elecDaily.find(x => x.date === k); const rest = d ? d.kwh - base * 24 / 1000 : 0;
+    if (rest > 0) { ratioBig += Math.min(o.big, rest) / rest; ratioN++; } } });
+  ratioBig = ratioN ? ratioBig / ratioN : 0.3;
+  let talon = 0, big = 0, small = 0, curveDays = 0;
+  days.forEach(d => { const t = Math.min(d.kwh, base * 24 / 1000), rest = d.kwh - t, o = byDay.get(d.date);
+    const bg = o && o.n >= 44 ? Math.min(o.big, rest) : rest * ratioBig; if (o && o.n >= 44) curveDays++;
+    talon += t; big += bg; small += rest - bg; });
+  return { base, talon, big, small, curveDays };
+}
+async function renderUsage() {
+  const p = usagePeriod(), em = energyModel(), lim = tomorrowIso(), to = p.to < lim ? p.to : lim;
+  const first = [S.gasDaily[0]?.date, S.elecDaily[0]?.date].filter(Boolean).sort()[0] || todayIso();
+  $('#usage-title').textContent = p.label;
+  $('#usage-next').disabled = p.to > todayIso();
+  $('#usage-prev').disabled = p.from <= first;
+  $$('#usage-mode button').forEach(b => b.classList.toggle('on', b.dataset.m === S.usageMode));
+  $$('#usage-unit button').forEach(b => b.classList.toggle('on', b.dataset.u === S.usageUnit));
+  const gas = gasRows(p.from, to, em), elec = S.elecDaily.filter(d => d.date >= p.from && d.date < to);
+  if (!gas.length && !elec.length) {
+    $('#usage-ring').hidden = true; $('#usage-list').innerHTML = '<p class="hint">Pas de données sur cette période.</p>'; return;
+  }
+  $('#usage-ring').hidden = false;
+  const B = gasBaseKwh(); let heat = 0, dhw = 0;
+  gas.forEach(d => { const w = Math.min(d.kwh, B); dhw += w; heat += d.kwh - w; });
+  const es = await elecSplit(p.from, to, elec), ek = elec.reduce((s, d) => s + d.kwh, 0);
+  const days = new Set([...gas.map(d => d.date), ...elec.map(d => d.date)]).size;
+  const gp = +S.cfg.gas_price_eur_kwh || 0, ep = +S.cfg.elec_price_eur_kwh || 0, eur = S.usageUnit === 'eur';
+  const gSub = gas.length * subDay(), eSub = elec.length * elecSubDay();
+  const items = [
+    { name: 'Chauffage', tag: 'Gaz', kwh: heat, eur: heat * gp, color: css('--series-heat'), note: 'gaz au-delà de la consommation d’été' },
+    { name: 'Eau chaude et cuisson', tag: 'Gaz', kwh: dhw, eur: dhw * gp, color: css('--series-heat') + '70', note: `≈ ${nf1.format(B)} kWh / jour, comme en été` },
+    ...(es ? [
+      { name: 'Appareils toujours allumés', tag: 'Élec.', kwh: es.talon, eur: es.talon * ep, color: css('--series-elec'), note: `talon ${nf0.format(es.base)} W : frigo, box, veilles…` },
+      { name: 'Gros appareils', tag: 'Élec.', kwh: es.big, eur: es.big * ep, color: css('--series-elec') + 'a0', note: 'four, plaques, lavage… (pics de plus de 800 W)' },
+      { name: 'Éclairage et petits usages', tag: 'Élec.', kwh: es.small, eur: es.small * ep, color: css('--series-elec') + '55', note: 'lumière, multimédia, chargeurs…' },
+    ] : [{ name: 'Électricité', tag: 'Élec.', kwh: ek, eur: ek * ep, color: css('--series-elec'), note: 'détail dès que la courbe 30 min est reçue' }]),
+    ...(eur ? [{ name: 'Abonnements', tag: 'Gaz + élec.', kwh: 0, eur: gSub + eSub, color: css('--setpoint'), note: `gaz ${fEur(gSub)} · élec. ${fEur(eSub)}` }] : []),
+  ].filter(i => (eur ? i.eur : i.kwh) > 0.005);
+  const val = i => eur ? i.eur : i.kwh, tot = items.reduce((s, i) => s + val(i), 0), fv = v => eur ? fEur(v) : fKwh(v);
+  const outBy = outDaily(), temps = [...new Set([...gas.map(d => d.date), ...elec.map(d => d.date)])].map(d => outBy.get(d)).filter(ok);
+  $('#usage-total').textContent = fv(tot);
+  $('#usage-temp').textContent = temps.length ? `Temp. moyenne ${fT0(temps.reduce((a, b) => a + b, 0) / temps.length)}` : '';
+  put('c-usage', { type: 'doughnut', data: { labels: items.map(i => i.name), datasets: [{ data: items.map(val), backgroundColor: items.map(i => i.color),
+    borderColor: css('--surface-1'), borderWidth: 3, borderRadius: 4 }] },
+    options: { responsive: true, maintainAspectRatio: false, animation: false, cutout: '70%',
+      plugins: { legend: { display: false }, tooltip: { ...baseOpts().plugins.tooltip, callbacks: { label: it => ` ${fv(it.parsed)} · ${nf0.format(it.parsed / tot * 100)} %` } } } } });
+  const pct = v => { const x = v / tot * 100; return x < 1 ? '< 1 %' : nf0.format(x) + ' %'; };
+  $('#usage-list').innerHTML = items.map(i => `<div class="usage-row"><i style="background:${i.color}"></i>
+    <div><div class="n">${i.name}<em>${i.tag}</em></div><div class="s">${pct(val(i))} ${eur ? 'de la facture' : 'de l’énergie'} · ${i.note}</div></div>
+    <div class="v">${fv(val(i))}</div></div>`).join('') +
+    `<p class="hint">${gas.length} j de gaz (${gas.filter(d => d.measured).length} mesurés GRDF) · ${elec.length} j d’électricité${es ? ` (${es.curveDays} avec la courbe 30 min, les autres répartis comme la moyenne)` : ''}. Répartition estimée : le gaz d’été sert de référence pour l’eau chaude et la cuisson, la courbe Linky sépare talon, gros appareils et petits usages.</p>`;
+}
+
 // Now view: electricity block (Linky data stop at yesterday).
 async function renderNowElec() {
   const has = S.elecDaily.length > 0;
@@ -982,6 +1126,7 @@ async function show(view) {
     if (view === 'day') await renderDay();
     if (view === 'conso') renderConso();
     if (view === 'settings') renderSettings();
+    if (view === 'house') await renderHouse();
   } catch (e) { console.error(e); toast('Erreur d’affichage : ' + e.message); }
 }
 
@@ -1019,6 +1164,14 @@ function bind() {
   $$('#total-group button').forEach(b => b.addEventListener('click', () => {
     $$('#total-group button').forEach(x => x.classList.toggle('on', x === b)); S.totalGroup = b.dataset.g; renderTotal(); }));
   $$('#total-unit button').forEach(b => b.addEventListener('click', () => { S.totalUnit = b.dataset.u; renderTotal(); }));
+  $$('#usage-mode button').forEach(b => b.addEventListener('click', () => { S.usageMode = b.dataset.m; renderUsage(); }));
+  $$('#usage-unit button').forEach(b => b.addEventListener('click', () => { S.usageUnit = b.dataset.u; renderUsage(); }));
+  const usageShift = k => { const [y, m] = S.usageMonth.split('-').map(Number);
+    const d = S.usageMode === 'year' ? new Date(y + k, m - 1, 1) : new Date(y, m - 1 + k, 1);
+    S.usageMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; renderUsage(); };
+  $('#usage-prev').addEventListener('click', () => usageShift(-1));
+  $('#usage-next').addEventListener('click', () => usageShift(1));
+  houseEvents();
   $$('#elec-group button').forEach(b => b.addEventListener('click', () => {
     $$('#elec-group button').forEach(x => x.classList.toggle('on', x === b)); S.elecGroup = b.dataset.g; renderElec(); }));
   $$('#conso-group button').forEach(b => b.addEventListener('click', () => {
