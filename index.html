@@ -45,7 +45,7 @@
     <div class="grid4">
       <div class="tile"><div class="label">Chauffe</div><div class="val" id="today-heat">–</div></div>
       <div class="tile"><div class="label">Énergie estimée</div><div class="val" id="today-kwh">–</div></div>
-      <div class="tile"><div class="label">Coût estimé</div><div class="val" id="today-eur">–</div></div>
+      <div class="tile"><div class="label">Coût estimé</div><div class="val" id="today-eur">–</div><div class="sub" id="today-eur-sub"></div></div>
       <div class="tile"><div class="label">Moy. int. / ext.</div><div class="val" id="today-avg">–</div></div>
     </div>
 
@@ -109,6 +109,14 @@
       <p class="hint" id="conso-method"></p>
     </div>
     <div class="card">
+      <div class="card-head"><h3>Estimation de facture</h3></div>
+      <div id="estimate"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>Comparaison avec la période précédente</h3></div>
+      <div id="compare"></div>
+    </div>
+    <div class="card">
       <div class="card-head"><h3>Énergie vs froid</h3></div>
       <p class="hint">Chaque point = un jour. Plus il fait froid (DJU élevés), plus on chauffe. Un point au-dessus du nuage = journée plus gourmande que d'habitude.</p>
       <div class="chart h220"><canvas id="c-dju"></canvas></div>
@@ -155,8 +163,22 @@
       <label>Charge moyenne en chauffe (%)<input name="load_pct" type="number" step="1" inputmode="numeric"></label>
       <label>Prix du gaz (€ / kWh TTC)<input name="gas_price_eur_kwh" type="number" step="0.0001" inputmode="decimal"></label>
       <label>Coefficient de conversion (kWh / m³)<input name="m3_to_kwh" type="number" step="0.01" inputmode="decimal"></label>
+      <label>Abonnement gaz (€ / an TTC)<input name="subscription_eur_year" type="number" step="0.01" inputmode="decimal"></label>
+      <label>Consommation annuelle de référence (kWh / an)<input name="car_kwh" type="number" step="1" inputmode="numeric"></label>
       <label class="check"><input name="use_calibration" type="checkbox"> Caler l'estimation sur les relevés du compteur</label>
       <p class="hint">Prix et coefficient figurent sur ta facture de gaz. Ces réglages sont partagés entre tous les téléphones.</p>
+      <button class="btn" type="submit">Enregistrer</button>
+    </form>
+
+    <h2>Alertes</h2>
+    <form id="alert-form" class="card form">
+      <div class="alert-row"><label class="check"><input type="checkbox" name="low_in_on"> Intérieur en dessous de</label>
+        <span class="unit"><input type="number" name="low_in" step="0.5" inputmode="decimal"> °C</span></div>
+      <div class="alert-row"><label class="check"><input type="checkbox" name="high_in_on"> Intérieur au-dessus de</label>
+        <span class="unit"><input type="number" name="high_in" step="0.5" inputmode="decimal"> °C</span></div>
+      <div class="alert-row"><label class="check"><input type="checkbox" name="long_heat_on"> Chauffe sans arrêt plus de</label>
+        <span class="unit"><input type="number" name="long_heat" step="0.5" inputmode="decimal"> h</span></div>
+      <p class="hint">Les alertes s'affichent en rouge en haut de l'appli quand tu l'ouvres, sur tous les téléphones (pas de notification).</p>
       <button class="btn" type="submit">Enregistrer</button>
     </form>
 
@@ -180,8 +202,10 @@
       <button class="btn" type="submit">Enregistrer la date</button>
     </form>
 
-    <h2>Détection du thermostat</h2>
-    <form id="map-form" class="card form">
+    <h2>Diagnostic</h2>
+    <div class="card">
+    <details><summary>Détection du thermostat</summary>
+    <form id="map-form" class="form">
       <label>Température intérieure<select name="temp_in"></select></label>
       <label>Consigne<select name="temp_set"></select></label>
       <label>État de chauffe (relais chaudière)<select name="heating"></select></label>
@@ -189,18 +213,18 @@
       <p class="hint">Laisser « auto » sauf si les valeurs affichées sont fausses. La liste vient du dernier relevé ci-dessous.</p>
       <button class="btn" type="submit">Enregistrer</button>
     </form>
-
-    <h2>Diagnostic</h2>
-    <div class="card"><pre id="diag" class="diag">–</pre></div>
-    <p class="hint center">Heat Tracker · v1.17</p>
+    </details>
+    <details><summary>Détails techniques</summary><pre id="diag" class="diag">–</pre></details>
+    </div>
+    <p class="hint center">Heat Tracker · v1.18</p>
   </section>
 </main>
 
 <nav class="tabs">
-  <button data-view="now" class="on"><span>●</span>Maintenant</button>
-  <button data-view="history"><span>▤</span>Historique</button>
-  <button data-view="conso"><span>⚡</span>Conso</button>
-  <button data-view="settings"><span>⚙</span>Réglages</button>
+  <button data-view="now" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2.5"/></svg>Maintenant</button>
+  <button data-view="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Historique</button>
+  <button data-view="conso"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Conso</button>
+  <button data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>Réglages</button>
 </nav>
 
 <div id="toast" class="toast" hidden></div>
