@@ -1,0 +1,581 @@
+/* Heat Tracker - display app. Reads the data repository filled by the collector. */
+'use strict';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const HOUR = 3600e3, DAY = 24 * HOUR, GRID = 5 * 60e3, HOLD = 2 * HOUR;
+const LOCAL = new URLSearchParams(location.search).get('local'); // dev: read files from a folder
+const DEFAULT_ON = ['heating', 'heat', 'hot', 'open', 'opened', 'on', 'working', 'work', 'true', '1'];
+const DEFAULT_CFG = { boiler_kw: 24, load_factor: 0.6, gas_price_eur_kwh: 0.12, m3_to_kwh: 11.2, dju_base: 18,
+  use_calibration: true, mapping: { temp_in: '', temp_set: '', heating: '', heating_on_values: [] } };
+
+const S = { cfg: { ...DEFAULT_CFG }, state: {}, daily: [], meter: [], months: new Map(), charts: {},
+  view: 'now', histDays: '7', consoDays: '30', group: 'day', dayDate: null };
+
+/* ------------------------------------------------------------------ formatting */
+const nf1 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const nf0 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 });
+const nf2 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const ok = v => v !== null && v !== undefined && v !== '' && !Number.isNaN(v);
+const fT = v => ok(v) ? nf1.format(v) + ' °C' : '–';
+const fT0 = v => ok(v) ? nf1.format(v) + '°' : '–';
+const fH = h => { if (!ok(h)) return '–'; const m = Math.round(h * 60); return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
+const fKwh = v => ok(v) ? (v < 100 ? nf1 : nf0).format(v) + ' kWh' : '–';
+const fEur = v => ok(v) ? nf2.format(v) + ' €' : '–';
+const pad = n => String(n).padStart(2, '0');
+const isoDate = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parseDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const fDay = s => parseDate(s).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+const fDayShort = s => parseDate(s).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+const fClock = ms => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const ago = ms => { const m = Math.round((Date.now() - ms) / 60e3); if (m < 1) return "à l'instant"; if (m < 60) return `il y a ${m} min`;
+  const h = Math.floor(m / 60); if (h < 48) return `il y a ${h} h ${pad(m % 60)}`; return `il y a ${Math.floor(h / 24)} j`; };
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function toast(msg, ms = 3200) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
+}
+
+/* ------------------------------------------------------------------ data access */
+const conn = { get() { try { return JSON.parse(localStorage.getItem('ht.conn')) || null; } catch { return null; } },
+  set(v) { localStorage.setItem('ht.conn', JSON.stringify(v)); } };
+
+function ghUrl(path) { const c = conn.get(); return `https://api.github.com/repos/${c.owner}/${c.repo}/${path}`; }
+function ghHeaders(accept) { return { Authorization: 'Bearer ' + conn.get().token, Accept: accept, 'X-GitHub-Api-Version': '2022-11-28' }; }
+
+async function readFile(path) {
+  if (LOCAL) {
+    const r = await fetch(`${LOCAL}/${path}?t=${Date.now()}`);
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.text();
+  }
+  if (!conn.get()) throw new Error('not-configured');
+  const r = await fetch(ghUrl('contents/' + path), { headers: ghHeaders('application/vnd.github.raw+json'), cache: 'no-store' });
+  if (r.status === 404) return null;
+  if (r.status === 401 || r.status === 403) throw new Error('Accès refusé : vérifie le jeton dans Réglages.');
+  if (!r.ok) throw new Error(`GitHub HTTP ${r.status}`);
+  return r.text();
+}
+async function writeFile(path, text, message) {
+  if (LOCAL) throw new Error('Mode local : écriture désactivée');
+  const meta = await fetch(ghUrl('contents/' + path), { headers: ghHeaders('application/vnd.github+json'), cache: 'no-store' });
+  const sha = meta.ok ? (await meta.json()).sha : undefined;
+  const bytes = new TextEncoder().encode(text);
+  let bin = ''; bytes.forEach(b => (bin += String.fromCharCode(b)));
+  const r = await fetch(ghUrl('contents/' + path), { method: 'PUT', headers: ghHeaders('application/vnd.github+json'),
+    body: JSON.stringify({ message, content: btoa(bin), sha }) });
+  if (!r.ok) throw new Error(r.status === 403 || r.status === 404
+    ? "Écriture refusée : le jeton doit avoir l'accès « Contents : Read and write »." : `GitHub HTTP ${r.status}`);
+}
+async function dispatchCollect() {
+  if (LOCAL) throw new Error('Mode local');
+  const r = await fetch(ghUrl('actions/workflows/collect.yml/dispatches'), { method: 'POST',
+    headers: ghHeaders('application/vnd.github+json'), body: JSON.stringify({ ref: 'main' }) });
+  if (!r.ok) throw new Error(r.status === 403 || r.status === 404
+    ? "Le jeton doit avoir l'accès « Actions : Read and write »." : `GitHub HTTP ${r.status}`);
+}
+
+function parseCsv(text) {
+  if (!text) return [];
+  const lines = text.trim().split(/\r?\n/); const head = lines.shift().split(',');
+  return lines.filter(Boolean).map(l => { const v = l.split(','); const o = {}; head.forEach((h, i) => (o[h] = v[i] ?? '')); return o; });
+}
+const num = v => (v === '' || v === undefined || v === null) ? null : (Number.isFinite(+v) ? +v : null);
+
+async function loadAll() {
+  try {
+    const [cfg, state, daily, meter] = await Promise.all([
+      readFile('config.json'), readFile('data/state.json'), readFile('data/daily.json'), readFile('data/meter.csv')]);
+    S.cfg = { ...DEFAULT_CFG, ...(cfg ? JSON.parse(cfg) : {}) };
+    S.state = state ? JSON.parse(state) : {};
+    S.daily = daily ? JSON.parse(daily) : [];
+    S.meter = parseCsv(meter).filter(r => r.date && num(r.index_m3) !== null).sort((a, b) => a.date.localeCompare(b.date));
+    S.months.clear();
+    try { localStorage.setItem('ht.cache', JSON.stringify({ cfg: S.cfg, state: S.state, daily: S.daily, meter: S.meter })); } catch {}
+    S.offline = false;
+  } catch (e) {
+    if (e.message === 'not-configured') { S.notConfigured = true; return; }
+    const c = JSON.parse(localStorage.getItem('ht.cache') || 'null');
+    if (c) Object.assign(S, c);
+    S.offline = e.message;
+  }
+}
+
+async function getMonth(key) {
+  if (S.months.has(key)) return S.months.get(key);
+  const p = Promise.all(['events', 'samples', 'weather'].map(k => readFile(`data/${key}/${k}.csv`).catch(() => null)))
+    .then(([e, s, w]) => ({ events: parseCsv(e), samples: parseCsv(s), weather: parseCsv(w) }));
+  S.months.set(key, p);
+  return p;
+}
+const monthKey = ms => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+
+/* ------------------------------------------------------------------ series */
+function mapping() {
+  const m = { ...(S.state.mapping || {}) };
+  const forced = S.cfg.mapping || {};
+  ['temp_in', 'temp_set', 'heating'].forEach(k => { if (forced[k]) m[k] = forced[k]; });
+  const on = (forced.heating_on_values && forced.heating_on_values.length) ? forced.heating_on_values : (m.heating_on_values || DEFAULT_ON);
+  m.on = on.map(v => String(v).toLowerCase());
+  return m;
+}
+
+async function seriesBetween(a, b) {
+  const keys = new Set([monthKey(a - DAY), monthKey(a), monthKey(b)]);
+  const parts = await Promise.all([...keys].map(getMonth));
+  const ev = parts.flatMap(p => p.events), sm = parts.flatMap(p => p.samples), we = parts.flatMap(p => p.weather);
+  const m = mapping();
+  const build = (code, field, conv) => {
+    const pts = new Map();
+    sm.forEach(s => { const v = conv(s[field]); if (v !== null) pts.set(+s.ts, v); });
+    ev.forEach(e => { if (e.code === code) { const v = conv(e.value); if (v !== null) pts.set(+e.ts, v); } });
+    return [...pts.entries()].sort((x, y) => x[0] - y[0]);
+  };
+  const tin = build(m.temp_in, 'temp_in', num), tset = build(m.temp_set, 'temp_set', num);
+  let heat;
+  if (m.heating) heat = build(m.heating, 'heating', v => (v === '' || v == null) ? null : (v === '1' || m.on.includes(String(v).toLowerCase()) ? 1 : 0));
+  else {
+    // No relay info (e.g. Garza): heating = thermostat on AND indoor temp below set point,
+    // re-evaluated at every change of temperature, set point or on/off switch.
+    const sw = build(m.switch || 'switch', 'switch', v => (v === '' || v == null) ? null : (['false', '0', 'off'].includes(String(v).toLowerCase()) ? 0 : 1));
+    const times = [...new Set([...tin, ...tset, ...sw].map(p => p[0]))].sort((x, y) => x - y);
+    heat = [];
+    times.forEach(t => {
+      const on = sw.length ? stepAt(sw, t, Infinity) : 1;
+      if (on === 0) { heat.push([t, 0]); return; }
+      const v = stepAt(tin, t), s = stepAt(tset, t);
+      if (v !== null && s !== null) heat.push([t, v < s - 0.2 ? 1 : 0]);
+    });
+  }
+  const out = we.map(w => [+w.ts, num(w.temp_out)]).filter(p => p[1] !== null).sort((x, y) => x[0] - y[0]);
+  return { tin, tset, heat, out, estimated: !m.heating };
+}
+function stepAt(pts, t, hold = HOLD) {
+  let lo = 0, hi = pts.length - 1, k = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (pts[mid][0] <= t) { k = mid; lo = mid + 1; } else hi = mid - 1; }
+  if (k < 0 || t - pts[k][0] > hold) return null;
+  return pts[k][1];
+}
+function linAt(pts, t) {
+  let k = -1; for (let i = 0; i < pts.length; i++) { if (pts[i][0] <= t) k = i; else break; }
+  if (k < 0) return null;
+  if (k === pts.length - 1) return t - pts[k][0] <= 2 * HOUR ? pts[k][1] : null;
+  const [t0, v0] = pts[k], [t1, v1] = pts[k + 1];
+  if (t1 - t0 > 3 * HOUR) return null;
+  return v0 + (v1 - v0) * (t - t0) / (t1 - t0);
+}
+function resample(s, a, b) {
+  const xs = [], tin = [], tset = [], out = [], heat = [];
+  for (let t = Math.ceil(a / GRID) * GRID; t <= b; t += GRID) {
+    xs.push(t); tin.push(stepAt(s.tin, t)); tset.push(stepAt(s.tset, t)); out.push(linAt(s.out, t)); heat.push(stepAt(s.heat, t));
+  }
+  return { xs, tin, tset, out, heat };
+}
+function statsOf(g) {
+  const vals = a => a.filter(ok);
+  const avg = a => { const v = vals(a); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+  const heatH = vals(g.heat).reduce((x, y) => x + y, 0) * GRID / HOUR;
+  const tin = vals(g.tin), out = vals(g.out);
+  return { tin: avg(g.tin), tinMin: tin.length ? Math.min(...tin) : null, tinMax: tin.length ? Math.max(...tin) : null,
+    out: avg(g.out), outMin: out.length ? Math.min(...out) : null, outMax: out.length ? Math.max(...out) : null,
+    heatH: vals(g.heat).length ? heatH : null };
+}
+
+/* ------------------------------------------------------------------ energy model */
+function meterPeriods() {
+  const byDate = new Map(S.daily.map(d => [d.date, d]));
+  const k = +S.cfg.m3_to_kwh || 11.2, base = (+S.cfg.boiler_kw || 0) * (+S.cfg.load_factor || 0);
+  const out = [];
+  for (let i = 1; i < S.meter.length; i++) {
+    const p = S.meter[i - 1], q = S.meter[i];
+    const m3 = num(q.index_m3) - num(p.index_m3);
+    let h = 0, full = true, n = 0;
+    for (let d = parseDate(p.date); isoDate(d) < q.date; d.setDate(d.getDate() + 1)) {
+      const r = byDate.get(isoDate(d)); n++;
+      if (!r || r.heat_h == null || (r.coverage ?? 1) < 0.8) full = false; else h += r.heat_h;
+    }
+    out.push({ from: p.date, to: q.date, days: n, m3, kwh: m3 * k, heatH: h, full, est: h * base });
+  }
+  return out;
+}
+function energyModel() {
+  const base = (+S.cfg.boiler_kw || 0) * (+S.cfg.load_factor || 0);
+  const per = meterPeriods().filter(p => p.full && p.heatH > 0 && p.m3 >= 0);
+  const h = per.reduce((s, p) => s + p.heatH, 0), kwh = per.reduce((s, p) => s + p.kwh, 0);
+  const cal = h > 5 ? { kw: kwh / h, days: per.reduce((s, p) => s + p.days, 0) } : null;
+  const useCal = S.cfg.use_calibration && cal;
+  return { kw: useCal ? cal.kw : base, base, cal, calibrated: !!useCal };
+}
+const kwhOf = (h, em = energyModel()) => ok(h) ? h * em.kw : null;
+const eurOf = kwh => ok(kwh) ? kwh * (+S.cfg.gas_price_eur_kwh || 0) : null;
+
+function rangeDays(sel) {
+  const days = S.daily.filter(d => d.date);
+  if (sel === 'all') return days;
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  let start;
+  if (sel === 'season') start = new Date(today.getMonth() >= 6 ? today.getFullYear() : today.getFullYear() - 1, 9, 1);
+  else { start = new Date(today); start.setDate(start.getDate() - (+sel - 1)); }
+  const s = isoDate(start);
+  return days.filter(d => d.date >= s);
+}
+
+/* ------------------------------------------------------------------ charts */
+const AXIS_W = 40;
+function baseOpts() {
+  const sec = css('--text-secondary'), grid = css('--grid');
+  return { responsive: true, maintainAspectRatio: false, animation: false,
+    interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { display: false },
+      tooltip: { backgroundColor: css('--surface-2'), titleColor: css('--text-primary'), bodyColor: css('--text-primary'),
+        borderColor: css('--border'), borderWidth: 1, padding: 9, boxWidth: 10, boxHeight: 3, usePointStyle: false } },
+    scales: { x: { grid: { display: false }, ticks: { color: sec, font: { size: 10 }, maxRotation: 0, autoSkipPadding: 12 }, border: { color: grid } },
+      y: { grid: { color: grid }, ticks: { color: sec, font: { size: 10 } }, border: { display: false }, afterFit: s => (s.width = AXIS_W) } } };
+}
+const crosshair = { id: 'crosshair', afterDatasetsDraw(c) {
+  const a = c.tooltip && c.tooltip.getActiveElements(); if (!a || !a.length) return;
+  const x = a[0].element.x, { top, bottom } = c.chartArea, ctx = c.ctx;
+  ctx.save(); ctx.strokeStyle = css('--text-secondary'); ctx.globalAlpha = .5; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke(); ctx.restore(); } };
+
+function put(id, cfg) {
+  if (S.charts[id]) S.charts[id].destroy();
+  S.charts[id] = new Chart(document.getElementById(id), cfg);
+  return S.charts[id];
+}
+function legendHtml(items) { return items.map(([label, color, dash]) =>
+  `<span><i class="${dash ? 'dash' : ''}" style="background:${color}"></i>${label}</span>`).join(''); }
+function drawLegends() {
+  $$('[data-legend="temps"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur', css('--series-in')], ['Consigne', '', 1], ['Extérieur', css('--series-out')]])));
+  $$('[data-legend="daily"]').forEach(el => (el.innerHTML = legendHtml([['Int. moyenne', css('--series-in')], ['Consigne moy.', '', 1], ['Ext. moyenne', css('--series-out')]])));
+}
+
+function timeTempChart(id, heatId, g, a, b) {
+  const o = baseOpts(), span = b - a;
+  const tick = v => { const d = new Date(v); return span > 30 * HOUR ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}` : `${pad(d.getHours())}h`; };
+  o.scales.x = { ...o.scales.x, type: 'linear', min: a, max: b, ticks: { ...o.scales.x.ticks, stepSize: 3 * HOUR, callback: tick } };
+  o.plugins.tooltip.callbacks = { title: it => fClock(it[0].parsed.x),
+    label: it => ` ${it.dataset.label} : ${fT(it.parsed.y)}` };
+  const line = (label, data, color, extra = {}) => ({ label, data: g.xs.map((x, i) => ({ x, y: data[i] })), borderColor: color,
+    backgroundColor: color, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, spanGaps: false, tension: 0.25, ...extra });
+  put(id, { type: 'line', options: o, plugins: [crosshair], data: { datasets: [
+    line('Intérieur', g.tin, css('--series-in')),
+    line('Consigne', g.tset, css('--setpoint'), { borderDash: [5, 4], borderWidth: 1.5, stepped: true, tension: 0 }),
+    line('Extérieur', g.out, css('--series-out')) ] } });
+
+  const h = baseOpts();
+  h.scales.x = { type: 'linear', min: a, max: b, display: false };
+  h.scales.y = { min: 0, max: 1, display: true, ticks: { display: false }, grid: { display: false }, border: { display: false }, afterFit: s => (s.width = AXIS_W) };
+  h.plugins.tooltip.callbacks = { title: it => fClock(it[0].parsed.x), label: it => it.parsed.y ? ' En chauffe' : ' À l’arrêt' };
+  const heatColor = css('--series-heat');
+  put(heatId, { type: 'line', options: h, data: { datasets: [{ label: 'Chauffe', data: g.xs.map((x, i) => ({ x, y: g.heat[i] })),
+    stepped: true, borderWidth: 0, pointRadius: 0, fill: 'origin', backgroundColor: heatColor + 'cc', spanGaps: false }] } });
+}
+
+/* ------------------------------------------------------------------ views */
+async function renderNow() {
+  const st = S.state, lt = st.latest || {};
+  $('#now-in').textContent = ok(lt.temp_in) ? nf1.format(lt.temp_in) + '°' : '–';
+  $('#now-set').textContent = 'Consigne ' + fT(lt.temp_set);
+  $('#now-out').textContent = fT(lt.temp_out);
+  const hs = $('#now-heat');
+  // Thermostats without relay info (Garza): estimate from switch + temperature vs set point.
+  let heating = lt.heating, est = false;
+  if (heating == null && lt.temp_in != null && lt.temp_set != null) {
+    est = true;
+    heating = String(lt.switch).toLowerCase() === 'false' ? 0 : (lt.temp_in < lt.temp_set - 0.2 ? 1 : 0);
+  }
+  hs.className = 'state ' + (heating === 1 ? 'on' : heating === 0 ? 'off' : '');
+  hs.textContent = String(lt.switch).toLowerCase() === 'false' ? 'Thermostat éteint'
+    : heating === 1 ? (est ? 'Chauffe (estimée)' : 'Chauffe en cours')
+    : heating === 0 ? (est ? 'À l’arrêt (estimé)' : 'À l’arrêt') : 'État inconnu';
+  $('#now-age').textContent = lt.ts ? 'Relevé ' + ago(lt.ts) : '';
+
+  const now = Date.now(), midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+  const a = now - DAY;
+  const s = await seriesBetween(a, now);
+  const g = resample(s, a, now);
+  timeTempChart('c-24h', 'c-24h-heat', g, a, now);
+  const ti = g.xs.findIndex(x => x >= +midnight);
+  const today = statsOf({ tin: g.tin.slice(ti), out: g.out.slice(ti), heat: g.heat.slice(ti) });
+  const em = energyModel(), kwh = kwhOf(today.heatH, em);
+  $('#today-heat').textContent = fH(today.heatH);
+  $('#today-kwh').textContent = fKwh(kwh);
+  $('#today-eur').textContent = fEur(eurOf(kwh));
+  $('#today-avg').innerHTML = `${fT0(today.tin)} <small>/</small> ${fT0(today.out)}`;
+}
+
+function renderHistory() {
+  const days = rangeDays(S.histDays);
+  const labels = days.map(d => fDayShort(d.date));
+  const o = baseOpts();
+  o.plugins.tooltip.callbacks = { title: it => fDay(days[it[0].dataIndex].date), label: it => ` ${it.dataset.label} : ${fT(it.parsed.y)}` };
+  const ln = (label, key, color, extra = {}) => ({ label, data: days.map(d => d[key]), borderColor: color, backgroundColor: color,
+    borderWidth: 2, pointRadius: days.length > 40 ? 0 : 3, pointHoverRadius: 5, tension: 0.25, ...extra });
+  put('c-hist-temp', { type: 'line', options: o, plugins: [crosshair], data: { labels, datasets: [
+    ln('Int. moyenne', 't_in', css('--series-in')),
+    ln('Consigne moy.', 't_set', css('--setpoint'), { borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0 }),
+    ln('Ext. moyenne', 't_out', css('--series-out')) ] } });
+
+  const em = energyModel(), hb = baseOpts();
+  hb.scales.y.ticks.callback = v => v + ' h';
+  hb.plugins.tooltip.callbacks = { title: it => fDay(days[it[0].dataIndex].date),
+    label: it => [` Chauffe : ${fH(it.parsed.y)}`, ` ≈ ${fKwh(kwhOf(it.parsed.y, em))} · ${fEur(eurOf(kwhOf(it.parsed.y, em)))}`] };
+  put('c-hist-heat', { type: 'bar', options: hb, data: { labels, datasets: [{ label: 'Chauffe', data: days.map(d => d.heat_h),
+    backgroundColor: css('--series-heat'), borderRadius: { topLeft: 4, topRight: 4 }, borderSkipped: 'bottom',
+    maxBarThickness: 22, categoryPercentage: .8, barPercentage: .9 }] } });
+
+  $('#day-list').innerHTML = `<div class="day-row day-head"><span>Jour</span><span class="c">Int.</span><span class="c">Ext.</span><span class="c">Chauffe</span></div>` +
+    [...days].reverse().map(d => `<div class="day-row" data-date="${d.date}"><span class="d">${fDay(d.date)}</span>
+      <span class="c">${fT0(d.t_in)}<small>${fT0(d.t_in_min)} – ${fT0(d.t_in_max)}</small></span>
+      <span class="c">${fT0(d.t_out)}<small>${fT0(d.t_out_min)} – ${fT0(d.t_out_max)}</small></span>
+      <span class="c">${fH(d.heat_h)}<small>${fKwh(kwhOf(d.heat_h, em))}</small></span></div>`).join('');
+}
+
+async function renderDay() {
+  const date = S.dayDate, d0 = parseDate(date), a = +d0, d1 = new Date(d0); d1.setDate(d1.getDate() + 1);
+  const b = Math.min(+d1, Date.now());
+  $('#day-title').textContent = d0.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  $('#day-next').disabled = isoDate(d1) > isoDate(new Date());
+  const g = resample(await seriesBetween(a, b), a, b);
+  const st = statsOf(g), row = S.daily.find(r => r.date === date) || {};
+  const heatH = row.heat_h ?? st.heatH, em = energyModel(), kwh = kwhOf(heatH, em);
+  $('#day-tiles').innerHTML = [
+    ['Intérieur moy.', fT(row.t_in ?? st.tin), `${fT0(st.tinMin)} – ${fT0(st.tinMax)}`],
+    ['Extérieur moy.', fT(row.t_out ?? st.out), `${fT0(st.outMin)} – ${fT0(st.outMax)}`],
+    ['Chauffe', fH(heatH), ok(heatH) ? nf0.format(heatH / 24 * 100) + ' % du temps' : ''],
+    ['Énergie / coût', fKwh(kwh), fEur(eurOf(kwh))],
+  ].map(([l, v, s]) => `<div class="tile"><div class="label">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
+  timeTempChart('c-day', 'c-day-heat', g, a, +d1);
+}
+
+function groupKey(date, g) {
+  const d = parseDate(date);
+  if (g === 'month') return date.slice(0, 7);
+  if (g === 'week') { const m = new Date(d); m.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return isoDate(m); }
+  return date;
+}
+function groupLabel(k, g) {
+  if (g === 'month') { const [y, m] = k.split('-'); return new Date(+y, +m - 1, 1).toLocaleDateString('fr-FR', { month: 'short', year: '2-digit' }); }
+  if (g === 'week') return 'sem. ' + fDayShort(k);
+  return fDayShort(k);
+}
+
+function renderConso() {
+  const days = rangeDays(S.consoDays), em = energyModel();
+  const sum = (k) => days.reduce((s, d) => s + (d[k] || 0), 0);
+  const H = sum('heat_h'), kwh = H * em.kw, dju = sum('dju');
+  $('#conso-tiles').innerHTML = [
+    ['Chauffe', fH(H), `${days.length} jours`],
+    ['Énergie estimée', fKwh(kwh), em.calibrated ? 'calée sur compteur' : 'modèle chaudière'],
+    ['Coût estimé', fEur(eurOf(kwh)), `${nf2.format(+S.cfg.gas_price_eur_kwh || 0)} €/kWh`],
+    ['kWh par DJU', dju > 0 ? nf1.format(kwh / dju) : '–', `${nf0.format(dju)} DJU (base ${S.cfg.dju_base || 18})`],
+  ].map(([l, v, s]) => `<div class="tile"><div class="label">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
+
+  const groups = new Map();
+  days.forEach(d => { const k = groupKey(d.date, S.group); const o = groups.get(k) || { h: 0, n: 0 }; o.h += d.heat_h || 0; o.n++; groups.set(k, o); });
+  const keys = [...groups.keys()].sort();
+  const o = baseOpts();
+  o.scales.y.ticks.callback = v => nf0.format(v);
+  o.plugins.tooltip.callbacks = { label: it => { const g = groups.get(keys[it.dataIndex]);
+    return [` ${fKwh(it.parsed.y)} · ${fEur(eurOf(it.parsed.y))}`, ` Chauffe : ${fH(g.h)}`]; } };
+  put('c-conso', { type: 'bar', options: o, data: { labels: keys.map(k => groupLabel(k, S.group)), datasets: [{ label: 'kWh',
+    data: keys.map(k => groups.get(k).h * em.kw), backgroundColor: css('--series-heat'), borderRadius: { topLeft: 4, topRight: 4 },
+    borderSkipped: 'bottom', maxBarThickness: 28, categoryPercentage: .8, barPercentage: .9 }] } });
+  $('#conso-method').textContent = em.calibrated
+    ? `Estimation = heures de chauffe × ${nf1.format(em.kw)} kW (puissance moyenne mesurée grâce au compteur).`
+    : `Estimation = heures de chauffe × ${nf1.format(+S.cfg.boiler_kw)} kW × ${nf0.format((+S.cfg.load_factor) * 100)} % de charge. Ajoute des relevés compteur pour la caler.`;
+
+  const pts = days.filter(d => ok(d.dju) && ok(d.heat_h) && (d.coverage ?? 1) > 0.8);
+  const so = baseOpts();
+  so.interaction = { mode: 'nearest', intersect: true };
+  so.scales.x = { ...so.scales.x, type: 'linear', title: { display: true, text: 'DJU (froid du jour)', color: css('--text-secondary'), font: { size: 10 } },
+    grid: { color: css('--grid') } };
+  so.scales.y.title = { display: true, text: 'kWh', color: css('--text-secondary'), font: { size: 10 } };
+  so.plugins.tooltip.callbacks = { title: it => fDay(pts[it[0].dataIndex].date),
+    label: it => ` ${nf1.format(it.parsed.x)} DJU · ${fKwh(it.parsed.y)}` };
+  put('c-dju', { type: 'scatter', options: so, data: { datasets: [{ label: 'Jours', data: pts.map(d => ({ x: d.dju, y: d.heat_h * em.kw })),
+    backgroundColor: css('--series-heat') + 'b3', borderColor: css('--surface-1'), borderWidth: 2, pointRadius: 5, pointHoverRadius: 7 }] } });
+
+  renderMeter(em);
+}
+
+function renderMeter(em) {
+  const per = meterPeriods();
+  $('#meter-periods').innerHTML = per.length ? `<table class="periods"><tr><th>Période</th><th>m³</th><th>kWh compteur</th><th>kWh estimés*</th><th>Écart</th></tr>` +
+    per.slice(-8).reverse().map(p => `<tr><td style="white-space:normal">${fDayShort(p.from)} → ${fDayShort(p.to)}</td><td>${nf1.format(p.m3)}</td><td>${nf0.format(p.kwh)}</td>
+      <td>${p.full ? nf0.format(p.est) : '–'}</td><td>${p.full && p.est ? (p.kwh >= p.est ? '+' : '') + nf0.format((p.kwh / p.est - 1) * 100) + ' %' : '–'}</td></tr>`).join('') +
+    `</table><p class="hint">* modèle chaudière seul (${nf1.format(em.base)} kW en chauffe). « – » = données thermostat incomplètes sur la période.</p>`
+    : '<p class="hint">Ajoute au moins deux relevés pour comparer avec l\'estimation.</p>';
+  $('#calib').innerHTML = em.cal
+    ? `Puissance moyenne réelle en chauffe : <b>${nf1.format(em.cal.kw)} kW</b> (sur ${em.cal.days} jours) contre ${nf1.format(em.base)} kW dans les réglages.
+       ${S.cfg.use_calibration ? 'Les estimations utilisent cette valeur.' : 'Active « Caler l\'estimation » dans Réglages pour l\'utiliser.'}
+       <br><span class="hint">Si l'eau chaude ou la cuisson sont au gaz, elles sont comptées dedans.</span>`
+    : 'Calage : pas encore assez de relevés couvrant des jours complets de données thermostat.';
+  $('#meter-list').innerHTML = [...S.meter].reverse().map(r => `<div class="mrow"><span>${fDay(r.date)}</span><span>${nf1.format(num(r.index_m3))} m³</span>
+    <button class="btn link" data-del="${r.date}">Supprimer</button></div>`).join('') || '<p class="hint">Aucun relevé.</p>';
+}
+
+function renderSettings() {
+  const c = conn.get() || {};
+  const f = $('#conn-form'); f.owner.value = c.owner || ''; f.repo.value = c.repo || 'Heat-Tracker-Data'; f.token.value = c.token || '';
+  const g = $('#cfg-form'); g.boiler_kw.value = S.cfg.boiler_kw; g.load_pct.value = Math.round(S.cfg.load_factor * 100);
+  g.gas_price_eur_kwh.value = S.cfg.gas_price_eur_kwh; g.m3_to_kwh.value = S.cfg.m3_to_kwh; g.use_calibration.checked = !!S.cfg.use_calibration;
+  const raw = S.state.raw_status || {}, m = S.cfg.mapping || {}, auto = S.state.mapping || {};
+  const mf = $('#map-form');
+  ['temp_in', 'temp_set', 'heating'].forEach(k => {
+    mf[k].innerHTML = `<option value="">auto${auto[k] ? ' (' + esc(auto[k]) + ')' : ''}</option>` +
+      Object.keys(raw).map(code => `<option value="${esc(code)}" ${m[k] === code ? 'selected' : ''}>${esc(code)} = ${esc(JSON.stringify(raw[code]))}</option>`).join('');
+  });
+  mf.heating_on_values.value = (m.heating_on_values || []).join(', ');
+  const st = S.state, t = v => v ? new Date(v).toLocaleString('fr-FR') : '–';
+  $('#diag').textContent = [
+    `Appareil : ${st.device ? [st.device.name, st.device.product_name, st.device.category].filter(Boolean).join(' · ') : '–'}`,
+    `Dernier passage : ${t(st.last_run)}`, `Dernière lecture Tuya OK : ${t(st.last_tuya_ok)}`,
+    `Historique Tuya : ${st.logs_api ? 'API ' + st.logs_api : 'indisponible (relevés toutes les 30 min seulement)'}`,
+    `Prise chaudière : ${st.plug ? `${st.plug.last_w} W (chauffe au-delà de ${st.plug.threshold_w} W)` : 'aucune (chauffe estimée)'}`,
+    `Correspondance : ${JSON.stringify(st.mapping ? { temp_in: st.mapping.temp_in, temp_set: st.mapping.temp_set, heating: st.mapping.heating } : {})}`,
+    `Dernier état brut : ${JSON.stringify(raw, null, 1)}`,
+    `Erreurs : ${(st.errors || []).join(' | ') || 'aucune'}`, `Avertissements : ${(st.warnings || []).join(' | ') || 'aucun'}`,
+    `Jours enregistrés : ${S.daily.length}`, LOCAL ? `Mode local : ${LOCAL}` : '',
+  ].filter(Boolean).join('\n');
+}
+
+function renderChrome() {
+  const st = S.state, p = $('#freshness');
+  if (st.last_run) { const stale = Date.now() - st.last_run > 75 * 60e3; p.className = 'pill ' + (stale ? 'stale' : 'ok'); p.textContent = ago(st.last_run); }
+  else { p.className = 'pill'; p.textContent = '–'; }
+  const b = $('#banner'); let html = '', info = false;
+  if (S.notConfigured) { html = 'Bienvenue ! Renseigne la connexion à ton dépôt de données ci-dessous.'; info = true; }
+  else if (S.offline) html = `<b>Hors ligne</b> – affichage des dernières données connues. (${esc(S.offline)})`;
+  else if ((st.errors || []).length) html = `<b>Problème au dernier relevé</b><br>${st.errors.map(esc).join('<br>')}`;
+  else if (st.last_tuya_ok && Date.now() - st.last_tuya_ok > 3 * HOUR) html = `<b>Pas de lecture Tuya depuis ${ago(st.last_tuya_ok).replace('il y a ', '')}.</b>`;
+  b.hidden = !html; b.className = 'banner' + (info ? ' info' : ''); b.innerHTML = html;
+}
+
+async function show(view) {
+  S.view = view;
+  $$('.view').forEach(v => (v.hidden = v.id !== 'view-' + view));
+  $$('.tabs button').forEach(t => t.classList.toggle('on', t.dataset.view === (view === 'day' ? 'history' : view)));
+  renderChrome();
+  try {
+    if (view === 'now') await renderNow();
+    if (view === 'history') renderHistory();
+    if (view === 'day') await renderDay();
+    if (view === 'conso') renderConso();
+    if (view === 'settings') renderSettings();
+  } catch (e) { console.error(e); toast('Erreur d’affichage : ' + e.message); }
+}
+
+/* ------------------------------------------------------------------ actions */
+function meterCsv(rows) { return 'date,index_m3,note\n' + rows.map(r => `${r.date},${r.index_m3},${(r.note || '').replace(/[,\n]/g, ' ')}`).join('\n') + '\n'; }
+async function saveMeter(rows, msg) {
+  const map = new Map(rows.map(r => [r.date, r])); const sorted = [...map.values()].sort((a, b) => a.date.localeCompare(b.date));
+  await writeFile('data/meter.csv', meterCsv(sorted), msg);
+  S.meter = sorted; renderConso();
+}
+function parseMeterImport(text) {
+  const out = [];
+  text.split(/\r?\n/).forEach(line => {
+    const sep = line.includes(';') ? ';' : line.includes('\t') ? '\t' : ',';
+    const cells = line.split(sep).map(c => c.trim().replace(/^"|"$/g, ''));
+    let date = null, idx = null;
+    for (const c of cells) {
+      let m;
+      if (!date && (m = c.match(/^(\d{4})-(\d{2})-(\d{2})/))) date = `${m[1]}-${m[2]}-${m[3]}`;
+      else if (!date && (m = c.match(/^(\d{2})[/.-](\d{2})[/.-](\d{4})/))) date = `${m[3]}-${m[2]}-${m[1]}`;
+      else if (date && idx === null) { const v = parseFloat(c.replace(/\s/g, '').replace(',', '.')); if (Number.isFinite(v)) idx = v; }
+    }
+    if (date && idx !== null) out.push({ date, index_m3: idx, note: 'import' });
+  });
+  return out;
+}
+
+function bind() {
+  $$('.tabs button').forEach(b => b.addEventListener('click', () => show(b.dataset.view)));
+  $$('.chips[data-range] button').forEach(b => b.addEventListener('click', () => {
+    const box = b.parentElement; $$('button', box).forEach(x => x.classList.toggle('on', x === b));
+    if (box.dataset.range === 'history') { S.histDays = b.dataset.days; renderHistory(); } else { S.consoDays = b.dataset.days; renderConso(); }
+  }));
+  $$('#conso-group button').forEach(b => b.addEventListener('click', () => {
+    $$('#conso-group button').forEach(x => x.classList.toggle('on', x === b)); S.group = b.dataset.g; renderConso(); }));
+  $('#day-list').addEventListener('click', e => { const r = e.target.closest('[data-date]'); if (r) { S.dayDate = r.dataset.date; show('day'); } });
+  $('#day-back').addEventListener('click', () => show('history'));
+  const shift = n => { const d = parseDate(S.dayDate); d.setDate(d.getDate() + n); S.dayDate = isoDate(d); show('day'); };
+  $('#day-prev').addEventListener('click', () => shift(-1));
+  $('#day-next').addEventListener('click', () => shift(1));
+
+  $('#btn-refresh').addEventListener('click', async e => {
+    const btn = e.currentTarget; btn.disabled = true;
+    try {
+      await dispatchCollect(); toast('Relevé demandé – résultat dans 1 à 2 minutes.', 5000);
+      for (const wait of [75e3, 60e3, 60e3]) {
+        await new Promise(r => setTimeout(r, wait)); const before = S.state.last_run;
+        await loadAll(); if (S.view === 'now') await show('now'); if (S.state.last_run !== before) { toast('Données à jour.'); break; }
+      }
+    } catch (err) { toast(err.message, 5000); }
+    btn.disabled = false;
+  });
+
+  $('#conn-form').addEventListener('submit', async e => {
+    e.preventDefault(); const f = e.target;
+    conn.set({ owner: f.owner.value.trim(), repo: f.repo.value.trim(), token: f.token.value.trim() });
+    $('#conn-result').textContent = 'Test en cours…'; S.notConfigured = false;
+    await loadAll();
+    $('#conn-result').textContent = S.offline ? '✗ ' + S.offline : `✓ Connecté – ${S.daily.length} jours de données.`;
+    renderChrome(); renderSettings();
+  });
+  $('#cfg-form').addEventListener('submit', async e => {
+    e.preventDefault(); const f = e.target;
+    const cfg = { ...S.cfg, boiler_kw: +f.boiler_kw.value, load_factor: (+f.load_pct.value) / 100,
+      gas_price_eur_kwh: +f.gas_price_eur_kwh.value, m3_to_kwh: +f.m3_to_kwh.value, use_calibration: f.use_calibration.checked };
+    try { await writeFile('config.json', JSON.stringify(cfg, null, 1) + '\n', 'settings: boiler & tariff'); S.cfg = cfg; toast('Réglages enregistrés.'); }
+    catch (err) { toast(err.message, 5000); }
+  });
+  $('#map-form').addEventListener('submit', async e => {
+    e.preventDefault(); const f = e.target;
+    const mapping = { temp_in: f.temp_in.value, temp_set: f.temp_set.value, heating: f.heating.value,
+      heating_on_values: f.heating_on_values.value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean) };
+    const cfg = { ...S.cfg, mapping };
+    try { await writeFile('config.json', JSON.stringify(cfg, null, 1) + '\n', 'settings: thermostat mapping'); S.cfg = cfg; S.months.clear();
+      toast('Enregistré – appliqué dès le prochain relevé.'); }
+    catch (err) { toast(err.message, 5000); }
+  });
+  $('#meter-form').addEventListener('submit', async e => {
+    e.preventDefault(); const f = e.target;
+    try { await saveMeter([...S.meter, { date: f.date.value, index_m3: +f.index.value, note: '' }], `meter: ${f.date.value}`);
+      f.index.value = ''; toast('Relevé ajouté.'); } catch (err) { toast(err.message, 5000); }
+  });
+  $('#meter-file').addEventListener('change', async e => {
+    const file = e.target.files[0]; if (!file) return;
+    const rows = parseMeterImport(await file.text()); e.target.value = '';
+    if (!rows.length) return toast('Aucune ligne « date ; index » reconnue dans ce fichier.', 5000);
+    try { await saveMeter([...S.meter, ...rows], `meter: import ${rows.length} rows`); toast(`${rows.length} relevés importés.`); }
+    catch (err) { toast(err.message, 5000); }
+  });
+  $('#meter-list').addEventListener('click', async e => {
+    const d = e.target.dataset.del; if (!d || !confirm('Supprimer le relevé du ' + fDay(d) + ' ?')) return;
+    try { await saveMeter(S.meter.filter(r => r.date !== d), `meter: delete ${d}`); } catch (err) { toast(err.message, 5000); }
+  });
+  const f = $('#meter-form'); f.date.value = isoDate(new Date());
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { drawLegends(); show(S.view); });
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState === 'visible' && Date.now() - (S.loadedAt || 0) > 10 * 60e3) { await refreshData(); }
+  });
+}
+
+async function refreshData() { await loadAll(); S.loadedAt = Date.now(); await show(S.view); }
+
+async function init() {
+  Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+  bind(); drawLegends();
+  if (!LOCAL && !conn.get()) { S.notConfigured = true; return show('settings'); }
+  await loadAll(); S.loadedAt = Date.now();
+  if (S.notConfigured) return show('settings');
+  await show('now');
+}
+if ('serviceWorker' in navigator && !LOCAL) navigator.serviceWorker.register('sw.js').catch(() => {});
+init();

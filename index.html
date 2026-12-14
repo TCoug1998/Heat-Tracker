@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Heat Tracker</title>
+<meta name="theme-color" content="#16120f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Heat Tracker">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <h1>Heat Tracker</h1>
+  <span id="freshness" class="pill">…</span>
+</header>
+
+<main>
+  <div id="banner" class="banner" hidden></div>
+
+  <!-- ================= NOW ================= -->
+  <section id="view-now" class="view">
+    <div class="hero card">
+      <div class="hero-main">
+        <div class="label">Intérieur</div>
+        <div class="big" id="now-in">–</div>
+        <div class="sub" id="now-set">Consigne –</div>
+      </div>
+      <div class="hero-side">
+        <div id="now-heat" class="state">–</div>
+        <div class="out"><span class="label">Extérieur</span><b id="now-out">–</b></div>
+        <div class="sub" id="now-age"></div>
+      </div>
+    </div>
+
+    <h2>Aujourd'hui</h2>
+    <div class="grid4">
+      <div class="tile"><div class="label">Chauffe</div><div class="val" id="today-heat">–</div></div>
+      <div class="tile"><div class="label">Énergie estimée</div><div class="val" id="today-kwh">–</div></div>
+      <div class="tile"><div class="label">Coût estimé</div><div class="val" id="today-eur">–</div></div>
+      <div class="tile"><div class="label">Moy. int. / ext.</div><div class="val" id="today-avg">–</div></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>Dernières 24 h</h3><div class="legend" data-legend="temps"></div></div>
+      <div class="chart h240"><canvas id="c-24h"></canvas></div>
+      <div class="strip-title">Chaudière en chauffe</div>
+      <div class="chart h48"><canvas id="c-24h-heat"></canvas></div>
+    </div>
+
+    <button id="btn-refresh" class="btn wide">Relever maintenant</button>
+    <p class="hint">Les relevés arrivent automatiquement toutes les 30 min environ.</p>
+  </section>
+
+  <!-- ================= HISTORY ================= -->
+  <section id="view-history" class="view" hidden>
+    <div class="chips" data-range="history">
+      <button data-days="7" class="on">7 j</button><button data-days="30">30 j</button>
+      <button data-days="season">Saison</button><button data-days="all">Tout</button>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>Températures moyennes par jour</h3><div class="legend" data-legend="daily"></div></div>
+      <div class="chart h220"><canvas id="c-hist-temp"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>Heures de chauffe par jour</h3></div>
+      <div class="chart h180"><canvas id="c-hist-heat"></canvas></div>
+    </div>
+    <h2>Jours <span class="hint inline">touchez un jour pour le détail</span></h2>
+    <div id="day-list" class="list"></div>
+  </section>
+
+  <!-- ================= DAY DETAIL ================= -->
+  <section id="view-day" class="view" hidden>
+    <div class="day-nav">
+      <button class="btn ghost" id="day-back">‹ Jours</button>
+      <div class="day-arrows">
+        <button class="btn ghost" id="day-prev" aria-label="Jour précédent">◀</button>
+        <b id="day-title">–</b>
+        <button class="btn ghost" id="day-next" aria-label="Jour suivant">▶</button>
+      </div>
+    </div>
+    <div class="grid4" id="day-tiles"></div>
+    <div class="card">
+      <div class="card-head"><h3>Températures</h3><div class="legend" data-legend="temps"></div></div>
+      <div class="chart h260"><canvas id="c-day"></canvas></div>
+      <div class="strip-title">Chaudière en chauffe</div>
+      <div class="chart h48"><canvas id="c-day-heat"></canvas></div>
+    </div>
+  </section>
+
+  <!-- ================= CONSUMPTION ================= -->
+  <section id="view-conso" class="view" hidden>
+    <div class="chips" data-range="conso">
+      <button data-days="7">7 j</button><button data-days="30" class="on">30 j</button>
+      <button data-days="season">Saison</button><button data-days="all">Tout</button>
+    </div>
+    <div class="grid4" id="conso-tiles"></div>
+    <div class="card">
+      <div class="card-head"><h3>Énergie estimée</h3>
+        <div class="seg" id="conso-group"><button data-g="day" class="on">Jour</button><button data-g="week">Sem.</button><button data-g="month">Mois</button></div>
+      </div>
+      <div class="chart h220"><canvas id="c-conso"></canvas></div>
+      <p class="hint" id="conso-method"></p>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>Énergie vs froid</h3></div>
+      <p class="hint">Chaque point = un jour. Plus il fait froid (DJU élevés), plus on chauffe. Un point au-dessus du nuage = journée plus gourmande que d'habitude.</p>
+      <div class="chart h220"><canvas id="c-dju"></canvas></div>
+    </div>
+
+    <h2>Compteur de gaz</h2>
+    <div class="card">
+      <form id="meter-form" class="row-form">
+        <label>Date<input type="date" name="date" required></label>
+        <label>Index (m³)<input type="number" name="index" step="0.001" inputmode="decimal" required></label>
+        <button class="btn" type="submit">Ajouter</button>
+      </form>
+      <div class="row-actions">
+        <label class="btn ghost small">Importer un CSV<input type="file" id="meter-file" accept=".csv,.txt" hidden></label>
+        <span class="hint">Colonnes : date ; index m³ (export GRDF ou fichier perso)</span>
+      </div>
+      <div id="meter-periods"></div>
+      <div id="calib" class="calib"></div>
+      <details><summary>Relevés enregistrés</summary><div id="meter-list" class="list compact"></div></details>
+    </div>
+  </section>
+
+  <!-- ================= SETTINGS ================= -->
+  <section id="view-settings" class="view" hidden>
+    <h2>Connexion aux données</h2>
+    <form id="conn-form" class="card form">
+      <label>Compte GitHub<input name="owner" placeholder="TCoug1998" autocomplete="off" required></label>
+      <label>Dépôt de données<input name="repo" placeholder="Heat-Tracker-Data" autocomplete="off" required></label>
+      <label>Jeton d'accès (fine-grained token)<input name="token" type="password" autocomplete="off" required></label>
+      <p class="hint">Le jeton reste sur cet appareil uniquement.</p>
+      <button class="btn" type="submit">Enregistrer et tester</button>
+      <div id="conn-result" class="hint"></div>
+    </form>
+
+    <h2>Chaudière et tarif</h2>
+    <form id="cfg-form" class="card form">
+      <label>Puissance de la chaudière (kW)<input name="boiler_kw" type="number" step="0.1" inputmode="decimal"></label>
+      <label>Charge moyenne en chauffe (%)<input name="load_pct" type="number" step="1" inputmode="numeric"></label>
+      <label>Prix du gaz (€ / kWh TTC)<input name="gas_price_eur_kwh" type="number" step="0.0001" inputmode="decimal"></label>
+      <label>Coefficient de conversion (kWh / m³)<input name="m3_to_kwh" type="number" step="0.01" inputmode="decimal"></label>
+      <label class="check"><input name="use_calibration" type="checkbox"> Caler l'estimation sur les relevés du compteur</label>
+      <p class="hint">Prix et coefficient figurent sur ta facture de gaz. Ces réglages sont partagés entre tous les téléphones.</p>
+      <button class="btn" type="submit">Enregistrer</button>
+    </form>
+
+    <h2>Détection du thermostat</h2>
+    <form id="map-form" class="card form">
+      <label>Température intérieure<select name="temp_in"></select></label>
+      <label>Consigne<select name="temp_set"></select></label>
+      <label>État de chauffe (relais chaudière)<select name="heating"></select></label>
+      <label>Valeurs signifiant « en chauffe »<input name="heating_on_values" placeholder="heating, open, true"></label>
+      <p class="hint">Laisser « auto » sauf si les valeurs affichées sont fausses. La liste vient du dernier relevé ci-dessous.</p>
+      <button class="btn" type="submit">Enregistrer</button>
+    </form>
+
+    <h2>Diagnostic</h2>
+    <div class="card"><pre id="diag" class="diag">–</pre></div>
+    <p class="hint center">Heat Tracker · v1.0</p>
+  </section>
+</main>
+
+<nav class="tabs">
+  <button data-view="now" class="on"><span>●</span>Maintenant</button>
+  <button data-view="history"><span>▤</span>Historique</button>
+  <button data-view="conso"><span>⚡</span>Conso</button>
+  <button data-view="settings"><span>⚙</span>Réglages</button>
+</nav>
+
+<div id="toast" class="toast" hidden></div>
+<script src="vendor/chart.umd.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
