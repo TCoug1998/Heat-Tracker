@@ -266,6 +266,8 @@ function niceRange(vals, n = 6, floorZero = false) {
   }
   return { min: lo, max: hi };
 }
+// Same temperature scale on every chart: -10 to 30 °C, 4 intervals (right axes use 4 intervals too).
+const T_RANGE = { min: -10, max: 30, ticks: { stepSize: 10, count: 5 } };
 function applyRange(axis, r) { axis.min = r.min; axis.max = r.max; if (r.ticks) Object.assign(axis.ticks, r.ticks); }
 
 // Value labels drawn above bars (fmt returns '' to skip a bar).
@@ -329,9 +331,9 @@ function timeTempChart(id, g, a, b) {
   o.interaction = { mode: 'slot30', intersect: false };
   o.scales.x = { ...o.scales.x, type: 'linear', min: a, max: b, ticks: { ...o.scales.x.ticks, stepSize: 3 * HOUR, callback: tick } };
   o.scales.y.ticks.callback = v => v + '°';
-  applyRange(o.scales.y, niceRange([...g.tin, ...g.tset, ...g.out]));
+  applyRange(o.scales.y, T_RANGE);
   o.scales.y1 = { position: 'right', min: 0, max: 60, grid: { display: false }, border: { display: false },
-    ticks: { color: css('--series-heat'), font: { size: 10 }, stepSize: 10, count: 7, callback: v => v }, afterFit: s => (s.width = AXIS_W) };
+    ticks: { color: css('--series-heat'), font: { size: 10 }, stepSize: 15, count: 5, callback: v => v }, afterFit: s => (s.width = AXIS_W) };
   o.plugins.tooltip.callbacks = { title: it => `${fClock(g.xs[it[0].dataIndex])} – ${fClock(g.xs[it[0].dataIndex] + SLOT)}`,
     label: it => ` ${it.dataset.label} : ${fT(it.parsed.y)}`,
     afterBody: it => {
@@ -393,10 +395,10 @@ function renderHistory() {
   const em = energyModel(), o = baseOpts();
   const maxH = Math.max(1, ...days.map(d => d.heat_h || 0));
   o.scales.y.ticks.callback = v => v + '°';
-  applyRange(o.scales.y, niceRange(days.flatMap(d => [d.t_in, d.t_set, d.t_out])));
+  applyRange(o.scales.y, T_RANGE);
   o.scales.y1 = { position: 'right', grid: { display: false }, border: { display: false },
     ticks: { color: css('--series-heat'), font: { size: 10 }, callback: v => nf1.format(v) + ' h' }, afterFit: s => (s.width = AXIS_W) };
-  applyRange(o.scales.y1, niceRange([maxH * 1.15], 6, true));
+  applyRange(o.scales.y1, niceRange([maxH * 1.15], 4, true));
   o.plugins.tooltip.callbacks = { title: it => fDay(days[it[0].dataIndex].date),
     label: it => it.dataset.yAxisID === 'y1'
       ? [` Chauffe : ${fH(it.parsed.y)}`, `   ≈ ${fKwh(kwhOf(it.parsed.y, em))} · ${fEur(eurOf(kwhOf(it.parsed.y, em)))}`]
@@ -464,10 +466,10 @@ function renderConso() {
   const keys = [...groups.keys()].sort();
   const o = baseOpts();
   o.scales.y.ticks.callback = v => nf0.format(v);
-  applyRange(o.scales.y, niceRange(keys.map(k => groups.get(k).h * em.kw * 1.15), 6, true));
+  applyRange(o.scales.y, niceRange(keys.map(k => groups.get(k).h * em.kw * 1.15), 4, true));
   o.scales.y1 = { position: 'right', grid: { display: false }, border: { display: false },
-    ticks: { color: css('--series-out'), font: { size: 10 }, callback: v => nf1.format(v) + '°' }, afterFit: s => (s.width = AXIS_W) };
-  applyRange(o.scales.y1, niceRange(keys.map(k => { const g = groups.get(k); return g.tn ? g.ts / g.tn : null; })));
+    ticks: { color: css('--series-out'), font: { size: 10 }, callback: v => v + '°' }, afterFit: s => (s.width = AXIS_W) };
+  applyRange(o.scales.y1, T_RANGE);
   o.plugins.tooltip.callbacks = { label: it => { const g = groups.get(keys[it.dataIndex]);
     return it.dataset.yAxisID === 'y1' ? ` Ext. moyenne : ${fT(it.parsed.y)}`
       : [` ${fKwh(it.parsed.y)} · ${fEur(eurOf(it.parsed.y))}`, ` Chauffe : ${fH(g.h)}`]; } };
