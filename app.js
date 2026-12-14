@@ -551,7 +551,7 @@ function renderCompare(em) {
   const cls = (x, y) => ok(x) && ok(y) && x ? (y > x ? 'up' : y < x ? 'down' : '') : '';
   const row = (l, x, y, f, good = 'down') => `<tr><td>${l}</td><td>${f(x)}</td><td>${f(y)}</td><td class="${cls(x, y) === good ? 'good' : cls(x, y) ? 'bad' : ''}">${pct(x, y)}</td></tr>`;
   const perDay = (s, k) => s[k] / Math.max(1, s.n);
-  box.innerHTML = `<table class="periods"><tr><th></th><th>Avant (${a.n} j)</th><th>Maintenant (${b.n} j)</th><th>Écart</th></tr>
+  box.innerHTML = `<table class="periods"><tr><th></th><th>Avant<br>${a.n} j</th><th>Après<br>${b.n} j</th><th>Écart</th></tr>
     ${row('Chauffe / jour', perDay(a, 'H'), perDay(b, 'H'), fH)}
     ${row('Énergie / jour', perDay(a, 'kwh'), perDay(b, 'kwh'), fKwh)}
     ${row('Coût / jour', perDay(a, 'eur'), perDay(b, 'eur'), fEur)}
@@ -569,11 +569,11 @@ function renderEstimate(em) {
   const avg = recent.length ? recent.reduce((s, d) => s + d.heat_h, 0) * em.kw / recent.length : null;
   const kwhMonth = ok(avg) ? kwhSoFar + avg * (monthDays - today + (mine.some(d => d.date === todayIso()) ? 0 : 1)) : null;
   const car = +S.cfg.car_kwh || 0;
-  const line = (l, kwh, days, note) => `<tr><td>${l}${note ? `<br><span class="hint">${note}</span>` : ''}</td><td>${fKwh(kwh)}</td><td><b>${fEur(totalEur(kwh, days))}</b></td></tr>`;
+  const line = (l, kwh, days, note) => `<tr><td>${l}${note ? `<span class="note">${note}</span>` : ''}</td><td>${fKwh(kwh)}</td><td><b>${fEur(totalEur(kwh, days))}</b></td></tr>`;
   $('#estimate').innerHTML = `<table class="periods"><tr><th></th><th>Énergie</th><th>Coût</th></tr>
-    ${line(`${now.toLocaleDateString('fr-FR', { month: 'long' })}, à ce jour`, kwhSoFar, today, `${mine.length} jour${mine.length > 1 ? 's' : ''} mesuré${mine.length > 1 ? 's' : ''}`)}
-    ${ok(kwhMonth) ? line('Projection fin du mois', kwhMonth, monthDays, recent.length > 1 ? `au rythme des ${recent.length} derniers jours` : 'au rythme du dernier jour complet') : ''}
-    ${car ? line('Référence contrat sur 1 an', car, 365, `consommation annuelle de référence ${nf0.format(car)} kWh`) : ''}</table>
+    ${line(`${now.toLocaleDateString('fr-FR', { month: 'long' }).replace(/^./, c => c.toUpperCase())} à ce jour`, kwhSoFar, today, `${mine.length} jour${mine.length > 1 ? 's' : ''} mesuré${mine.length > 1 ? 's' : ''}`)}
+    ${ok(kwhMonth) ? line('Fin du mois', kwhMonth, monthDays, recent.length > 1 ? `rythme des ${recent.length} derniers jours` : 'rythme du dernier jour') : ''}
+    ${car ? line('Contrat sur 1 an', car, 365, 'conso de référence') : ''}</table>
     <p class="hint">Coût = gaz à ${nf5.format(+S.cfg.gas_price_eur_kwh || 0)} €/kWh${subDay() ? ` + abonnement ${nf2.format(+S.cfg.subscription_eur_year)} €/an (${fEur(subDay())}/jour)` : ''}. Estimation tant que la consommation n'est pas calée sur le compteur.</p>`;
 }
 

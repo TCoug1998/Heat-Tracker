@@ -123,7 +123,9 @@ input[type=checkbox] { width: 20px; height: 20px; }
 table.periods { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; margin-top: 6px; }
 table.periods th { font-weight: 500; color: var(--text-secondary); text-align: right; padding: 6px 4px; font-size: 11px; }
 table.periods td { white-space: nowrap; text-align: right; padding: 6px 4px; border-top: 1px solid var(--border); }
-table.periods th:first-child, table.periods td:first-child { text-align: left; }
+table.periods th:first-child, table.periods td:first-child { text-align: left; white-space: normal; }
+table.periods th { white-space: normal; }
+table.periods .note { display: block; font-size: 11px; color: var(--text-secondary); }
 .alert-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .alert-row .unit { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); }
 .alert-row .unit input { width: 76px; }
