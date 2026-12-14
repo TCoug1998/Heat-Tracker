@@ -303,7 +303,7 @@ function barLabels(fmt) {
 const fHshort = h => { if (!ok(h) || h <= 0) return ''; const m = Math.round(h * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`; };
 
 // Heating minutes per clock hour, from the 5-min grid.
-const SLOT = 30 * 60e3;
+const SLOT = HOUR; // tap selects one clock hour (same as the bars)
 // Heating minutes per clock hour, from the 5-min grid.
 function heatPerHour(g, a, b) {
   const h0 = Math.floor(a / HOUR) * HOUR, out = [];
@@ -323,8 +323,8 @@ function heatRunAt(g, i) {
   while (e < g.heat.length - 1 && g.heat[e + 1] === 1) e++;
   return [g.xs[s], g.xs[e] + GRID];
 }
-// Interaction mode: the touched x snaps to the start of its 30-min slot; returns the line points there.
-Chart.Interaction.modes.slot30 = function (chart, e) {
+// Interaction mode: the touched x snaps to the start of its hour; returns the line points there.
+Chart.Interaction.modes.slotHour = function (chart, e) {
   const sl = chart.$slot; if (!sl) return [];
   const p = Chart.helpers.getRelativePosition(e, chart), ca = chart.chartArea;
   if (p.x < ca.left || p.x > ca.right) return [];
@@ -333,7 +333,7 @@ Chart.Interaction.modes.slot30 = function (chart, e) {
   sl.t = t;
   return [0, 1, 2].map(d => ({ element: chart.getDatasetMeta(d).data[i], datasetIndex: d, index: i })).filter(it => it.element);
 };
-// Shades the selected 30-min slot.
+// Shades the selected hour.
 const slotShade = { id: 'slotShade', beforeDatasetsDraw(c) {
   const a = c.tooltip && c.tooltip.getActiveElements(); if (!a || !a.length || !c.$slot) return;
   const xs = c.scales.x, { top, bottom, left, right } = c.chartArea, t = c.$slot.t, ctx = c.ctx;
@@ -341,11 +341,11 @@ const slotShade = { id: 'slotShade', beforeDatasetsDraw(c) {
   ctx.save(); ctx.fillStyle = css('--text-secondary'); ctx.globalAlpha = .18; ctx.fillRect(x0, top, x1 - x0, bottom - top); ctx.restore();
 } };
 
-// One chart: temperatures (left axis, °C) + heating minutes per hour (right axis, bars). Tap snaps to 30-min steps.
+// One chart: temperatures (left axis, °C) + heating minutes per hour (right axis, bars). Tap snaps to whole hours.
 function timeTempChart(id, g, a, b) {
   const o = baseOpts(), span = b - a, hours = heatPerHour(g, a, b);
   const tick = v => { const d = new Date(v); return span > 30 * HOUR ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}` : `${pad(d.getHours())}h`; };
-  o.interaction = { mode: 'slot30', intersect: false };
+  o.interaction = { mode: 'slotHour', intersect: false };
   o.scales.x = { ...o.scales.x, type: 'linear', min: a, max: b, ticks: { ...o.scales.x.ticks, stepSize: 3 * HOUR, callback: tick } };
   o.scales.y.ticks.callback = v => v + '°';
   const tr = tRange(); applyRange(o.scales.y, tr);
