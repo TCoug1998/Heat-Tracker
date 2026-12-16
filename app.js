@@ -495,12 +495,15 @@ function renderHistory() {
         borderSkipped: 'bottom', maxBarThickness: 26, categoryPercentage: .8, barPercentage: .9 },
       { type: 'line', data: [], yAxisID: 'y1' }] } });
   }
-  $('#day-list').innerHTML = `<div class="day-row day-head"><span>Jour</span><span class="c">Int.</span><span class="c">Ext.</span><span class="c">Chauffe</span><span class="c">Élec.</span></div>` +
+  // Gas per day: GRDF when known, otherwise the estimate. Total = same rule as Conso > Total (both energies known).
+  const gasBy = new Map(gasRows('0000', tomorrowIso(), em).map(d => [d.date, d.kwh])), totBy = new Map(totalRows('0000', tomorrowIso(), em).map(d => [d.date, d.geur + d.eeur]));
+  $('#day-list').innerHTML = `<div class="day-row day-head"><span>Jour</span><span class="c">Int.</span><span class="c">Ext.</span><span class="c">Chauffe</span><span class="c">Élec.</span><span class="c">Total</span></div>` +
     [...days, ...(S.histMore ? S.daily.filter(d => d.date && d.date < w.start).slice(-S.histMore) : [])].sort((x, y) => y.date.localeCompare(x.date)).map(d => `<div class="day-row" data-date="${d.date}"><span class="d">${fDay(d.date)}</span>
       <span class="c">${fT0(d.t_in)}<small>${fT0(d.t_in_min)} – ${fT0(d.t_in_max)}</small></span>
       <span class="c">${fT0(d.t_out)}<small>${fT0(d.t_out_min)} – ${fT0(d.t_out_max)}</small></span>
-      <span class="c">${fH(d.heat_h)}<small>${fKwh(kwhOf(d.heat_h, em))}</small>${ok(d.heat_h) ? `<small class="eur">${fEur(totalEur(kwhOf(d.heat_h, em)))}</small>` : ''}</span>
-      <span class="c">${elecBy.has(d.date) ? `${nf1.format(elecBy.get(d.date))}<small>kWh</small><small class="eur">${fEur(elecEur(elecBy.get(d.date)))}</small>` : '–'}</span></div>`).join('');
+      <span class="c">${fH(d.heat_h)}<small>${fKwh(gasBy.get(d.date))}</small>${gasBy.has(d.date) ? `<small class="eur">${fEur(totalEur(gasBy.get(d.date)))}</small>` : ''}</span>
+      <span class="c">${elecBy.has(d.date) ? `${nf1.format(elecBy.get(d.date))}<small>kWh</small><small class="eur">${fEur(elecEur(elecBy.get(d.date)))}</small>` : '–'}</span>
+      <span class="c tot">${totBy.has(d.date) ? fEur(totBy.get(d.date)) : '–'}</span></div>`).join('');
   const older = S.daily.filter(d => d.date && d.date < w.start).length;
   $('#hist-more').hidden = !S.histMore ? older === 0 : older <= S.histMore;
 }
@@ -512,7 +515,8 @@ async function renderDay() {
   $('#day-next').disabled = isoDate(d1) > isoDate(new Date());
   const g = resample(await seriesBetween(a, b), a, b);
   const st = statsOf(g), row = S.daily.find(r => r.date === date) || {};
-  const heatH = st.heatH ?? row.heat_h, em = energyModel(), kwh = kwhOf(heatH, em); // same source as the chart
+  const heatH = st.heatH ?? row.heat_h, em = energyModel(), grdf = S.gasDaily.find(r => r.date === date);
+  const kwh = grdf ? grdf.kwh : kwhOf(heatH, em); // GRDF when known, as in the day list
   $('#day-tiles').innerHTML = [
     ['Intérieur moy.', fT(row.t_in ?? st.tin), `${fT0(st.tinMin)} – ${fT0(st.tinMax)}`],
     ['Extérieur moy.', fT(row.t_out ?? st.out), `${fT0(st.outMin)} – ${fT0(st.outMax)}`],

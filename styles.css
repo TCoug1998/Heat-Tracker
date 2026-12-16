@@ -92,15 +92,16 @@ h3 { font-size: 14px; margin: 0; font-weight: 600; }
 
 .row-between { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .list { display: flex; flex-direction: column; gap: 6px; }
-.day-row { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr .8fr; align-items: center; gap: 4px; background: var(--surface-1);
-  border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.day-row { display: grid; grid-template-columns: minmax(0, 54fr) minmax(0, 61fr) minmax(0, 61fr) minmax(0, 50fr) minmax(0, 35fr) minmax(0, 50fr); align-items: center; gap: 3px; background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 12px; padding: 10px 9px; cursor: pointer; font-variant-numeric: tabular-nums; }
 .day-row:active { background: var(--surface-2); }
 .day-row .d { font-weight: 600; }
 .day-row .d::first-letter, .day-arrows b::first-letter { text-transform: uppercase; }
 .day-row .c { text-align: right; font-size: 14px; }
+.day-row .tot { font-size: 13px; font-weight: 700; white-space: nowrap; }
 .day-row .c small { display: block; white-space: nowrap; font-size: 10px; color: var(--text-secondary); }
 .day-row .c small.eur { color: var(--text-primary); font-weight: 600; font-size: 11px; }
-.day-head { background: none; border: 0; padding: 0 12px; cursor: default; font-size: 11px; color: var(--text-secondary); }
+.day-head { background: none; border: 0; padding: 0 10px; cursor: default; font-size: 11px; color: var(--text-secondary); }
 .list.compact .mrow { display: flex; justify-content: space-between; align-items: center; padding: 7px 2px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 
 .day-nav { display: flex; justify-content: space-between; align-items: center; margin: 8px 0; gap: 8px; }
