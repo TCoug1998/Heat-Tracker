@@ -1328,5 +1328,6 @@ async function init() {
   if (S.notConfigured) return show('settings');
   await show('now');
 }
+document.addEventListener('gesturestart', e => e.preventDefault());  // iPhone ignores user-scalable=no
 if ('serviceWorker' in navigator && !LOCAL) navigator.serviceWorker.register('sw.js').catch(() => {});
 init();
