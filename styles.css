@@ -98,7 +98,7 @@ h3 { font-size: 14px; margin: 0; font-weight: 600; }
 .day-row .d { font-weight: 600; }
 .day-row .d::first-letter, .day-arrows b::first-letter { text-transform: uppercase; }
 .day-row .c { text-align: right; font-size: 14px; }
-.day-row .tot { font-size: 13px; font-weight: 700; white-space: nowrap; }
+.day-row .tot { font-size: 11px; font-weight: 600; white-space: nowrap; }
 .day-row .c small { display: block; white-space: nowrap; font-size: 10px; color: var(--text-secondary); }
 .day-row .c small.eur { color: var(--text-primary); font-weight: 600; font-size: 11px; }
 .day-head { background: none; border: 0; padding: 0 10px; cursor: default; font-size: 11px; color: var(--text-secondary); }
