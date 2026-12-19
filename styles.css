@@ -12,6 +12,7 @@
   --series-meter: #00b894; /* slot 3 aqua   - gas meter */
   --series-elec: #8b5cf6;  /* violet - electricity (Linky) */
   --series-heat: #ec4647;  /* slot 8 red    - burner  */
+  --series-dhw: #a9d2f7;   /* pale blue - burner for hot water */
   --setpoint: #8f877e;
   --accent: #e0601f;
   --critical: #dc3c3d;
@@ -31,6 +32,7 @@
     --series-meter: #00a888;
     --series-elec: #a07bf5;
     --series-heat: #eb6263;
+    --series-dhw: #9cc8f0;
     --setpoint: #8a8177;
     --accent: #f07a3a;
 }

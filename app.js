@@ -168,9 +168,18 @@ async function seriesBetween(a, b) {
       if (v !== null && s !== null) heat.push([t, v < s - 0.2 ? 1 : 0]);
     });
   }
+  // Hot water vs radiators: a burner run that starts with the room below the set point is the thermostat
+  // calling (radiators, until the burner stops); a run that starts at or above the set point is hot water.
+  const dhw = [];
+  let prev = 0, isDhw = 0;
+  heat.forEach(([t, v]) => {
+    if (v === 1 && prev !== 1) { const ti = stepAt(tin, t), ts = stepAt(tset, t); isDhw = m.heating && ti !== null && ts !== null && ti >= ts ? 1 : 0; }
+    if (v !== 1) isDhw = 0;
+    dhw.push([t, v === null ? null : isDhw]); prev = v;
+  });
   const out = we.map(w => [+w.ts, num(w.temp_out)]).filter(p => p[1] !== null).sort((x, y) => x[0] - y[0]);
   seeTemps(tin.map(p => p[1]), out.map(p => p[1]));
-  return { tin, tset, heat, out, estimated: !m.heating };
+  return { tin, tset, heat, dhw, out, estimated: !m.heating };
 }
 function stepAt(pts, t, hold = HOLD) {
   let lo = 0, hi = pts.length - 1, k = -1;
@@ -187,11 +196,12 @@ function linAt(pts, t) {
   return v0 + (v1 - v0) * (t - t0) / (t1 - t0);
 }
 function resample(s, a, b) {
-  const xs = [], tin = [], tset = [], out = [], heat = [];
+  const xs = [], tin = [], tset = [], out = [], heat = [], dhw = [];
   for (let t = Math.ceil(a / GRID) * GRID; t <= b; t += GRID) {
     xs.push(t); tin.push(stepAt(s.tin, t)); tset.push(stepAt(s.tset, t)); out.push(linAt(s.out, t)); heat.push(stepAt(s.heat, t));
+    dhw.push(s.dhw ? stepAt(s.dhw, t) : 0);
   }
-  return { xs, tin, tset, out, heat };
+  return { xs, tin, tset, out, heat, dhw };
 }
 function statsOf(g) {
   const vals = a => a.filter(ok);
@@ -291,7 +301,7 @@ function put(id, cfg) {
 function legendHtml(items) { return items.map(([label, color, kind]) =>
   `<span><i class="${kind === 1 ? 'dash' : kind === 'band' ? 'band' : ''}" style="background:${color}"></i>${label}</span>`).join(''); }
 function drawLegends() {
-  $$('[data-legend="temps"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur', css('--series-in')], ['Consigne', '', 1], ['Extérieur', css('--series-out')], ['Chauffe (min/h)', css('--series-heat') + 'aa', 'band']])));
+  $$('[data-legend="temps"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur', css('--series-in')], ['Consigne', '', 1], ['Extérieur', css('--series-out')], ['Radiateurs (min/h)', css('--series-heat') + 'aa', 'band'], ['Eau chaude', css('--series-dhw'), 'band']])));
   $$('[data-legend="total"]').forEach(el => (el.innerHTML = legendHtml([['Gaz', css('--series-heat') + 'aa', 'band'], ['Électricité', css('--series-elec') + 'bb', 'band'], ['Extérieur moy.', css('--series-out')]])));
   $$('[data-legend="elec"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur moy.', css('--series-in')], ['Extérieur moy.', css('--series-out')], ['Électricité (kWh)', css('--series-elec') + 'bb', 'band']])));
   $$('[data-legend="conso"]').forEach(el => (el.innerHTML = legendHtml([['Mesuré GRDF', css('--series-heat') + 'aa', 'band'], ['Estimé', css('--series-heat') + '55', 'band'], ['Intérieur moy.', css('--series-in')], ['Ext. moyenne', css('--series-out')]])));
@@ -348,11 +358,11 @@ const SLOT = HOUR; // tap selects one clock hour (same as the bars)
 // Heating minutes per clock hour, from the 5-min grid.
 function heatPerHour(g, a, b) {
   const h0 = Math.floor(a / HOUR) * HOUR, out = [];
-  for (let t = h0; t < b; t += HOUR) out.push({ t, min: 0, known: false });
+  for (let t = h0; t < b; t += HOUR) out.push({ t, min: 0, dhw: 0, known: false });
   g.xs.forEach((x, i) => {
     const k = Math.floor((x - h0) / HOUR); if (k < 0 || k >= out.length) return;
     if (g.heat[i] !== null && g.heat[i] !== undefined) out[k].known = true;
-    if (g.heat[i] === 1) out[k].min += GRID / 60e3;
+    if (g.heat[i] === 1) { out[k].min += GRID / 60e3; if (g.dhw && g.dhw[i] === 1) out[k].dhw += GRID / 60e3; }
   });
   return out;
 }
@@ -382,7 +392,7 @@ function timeTempChart(id, g, a, b) {
   o.scales.x = { ...o.scales.x, type: 'linear', min: a, max: b, ticks: { ...o.scales.x.ticks, stepSize: 3 * HOUR, callback: tick } };
   o.scales.y.ticks.callback = v => v + '°';
   const tr = tRange(); applyRange(o.scales.y, tr);
-  o.scales.y1 = { position: 'right', min: 0, max: 60, grid: { display: false }, border: { display: false },
+  o.scales.y1 = { position: 'right', min: 0, max: 60, stacked: true, grid: { display: false }, border: { display: false },
     ticks: { color: css('--series-heat'), font: { size: 10 }, stepSize: 60 / tr.n, count: tr.n + 1, callback: v => v }, afterFit: s => (s.width = AXIS_W) };
   o.plugins.tooltip.callbacks = { title: it => `${fClock(g.xs[it[0].dataIndex])} – ${fClock(g.xs[it[0].dataIndex] + SLOT)}`,
     label: it => ` ${it.dataset.label} : ${fT(it.parsed.y)}`,
@@ -390,18 +400,26 @@ function timeTempChart(id, g, a, b) {
       const x = g.xs[it[0].dataIndex], hr = hours.find(h => x >= h.t && x < h.t + HOUR);
       if (!hr || !hr.known) return '';
       const hh = t => pad(new Date(t).getHours()) + 'h';
-      return hr.min ? ` 🔥 Chauffe ${hh(hr.t)}–${hh(hr.t + HOUR)} : ${hr.min} min` : ` Chaudière à l’arrêt ${hh(hr.t)}–${hh(hr.t + HOUR)}`;
+      if (!hr.min) return ` Chaudière à l’arrêt ${hh(hr.t)}–${hh(hr.t + HOUR)}`;
+      const rad = hr.min - hr.dhw, lines = [];
+      if (rad) lines.push(` 🔥 Radiateurs ${hh(hr.t)}–${hh(hr.t + HOUR)} : ${rad} min`);
+      if (hr.dhw) lines.push(` 🚿 Eau chaude ${hh(hr.t)}–${hh(hr.t + HOUR)} : ${hr.dhw} min`);
+      return lines;
     } };
   const line = (label, data, color, extra = {}) => ({ type: 'line', label, data: g.xs.map((x, i) => ({ x, y: data[i] })), borderColor: color,
     backgroundColor: color, yAxisID: 'y', order: 0, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, spanGaps: false, tension: 0.25, ...extra });
-  const bars = { type: 'bar', label: 'Chauffe', yAxisID: 'y1', order: 1, data: hours.map(h => ({ x: h.t + HOUR / 2, y: h.min || null })),
-    backgroundColor: css('--series-heat') + 'aa', borderRadius: { topLeft: 2, topRight: 2 }, borderSkipped: 'bottom',
-    barPercentage: 0.9, categoryPercentage: 1, grouped: false };
+  // Stacked bars per hour: radiators (red) at the bottom, hot water (pale blue) on top.
+  const bar = (label, val, color, top) => ({ type: 'bar', label, yAxisID: 'y1', order: 1, stack: 'heat',
+    data: hours.map(h => ({ x: h.t + HOUR / 2, y: val(h) || null })), backgroundColor: color,
+    borderRadius: h => (top(hours[h.dataIndex]) ? { topLeft: 2, topRight: 2 } : 0), borderSkipped: 'bottom',
+    barPercentage: 0.9, categoryPercentage: 1, grouped: false });
+  const radBars = bar('Radiateurs', h => h.min - h.dhw, css('--series-heat') + 'aa', h => h && !h.dhw);
+  const dhwBars = bar('Eau chaude', h => h.dhw, css('--series-dhw'), h => !!h);
   const ch = put(id, { type: 'bar', options: o, plugins: [slotShade], data: { datasets: [
     line('Intérieur', g.tin, css('--series-in')),
     line('Consigne', g.tset, css('--setpoint'), { borderDash: [5, 4], borderWidth: 1.5, stepped: true, tension: 0 }),
     line('Extérieur', g.out, css('--series-out')),
-    bars ] } });
+    radBars, dhwBars ] } });
   ch.$slot = { idx: new Map(g.xs.map((x, i) => [x, i])), t: null };
 }
 
