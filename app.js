@@ -170,10 +170,15 @@ async function seriesBetween(a, b) {
   }
   // Hot water vs radiators: a burner run that starts with the room below the set point is the thermostat
   // calling (radiators, until the burner stops); a run that starts at or above the set point is hot water.
-  const dhw = [];
-  let prev = 0, isDhw = 0;
+  // A restart within 3 min of the end of a radiator run is the same call (burner relight, e.g. 20/12 13:18).
+  const dhw = [], RELIGHT = 3 * 60e3;
+  let prev = 0, isDhw = 0, radEnd = -Infinity;
   heat.forEach(([t, v]) => {
-    if (v === 1 && prev !== 1) { const ti = stepAt(tin, t), ts = stepAt(tset, t); isDhw = m.heating && ti !== null && ts !== null && ti >= ts ? 1 : 0; }
+    if (v === 1 && prev !== 1) {
+      const ti = stepAt(tin, t), ts = stepAt(tset, t);
+      isDhw = m.heating && t - radEnd > RELIGHT && ti !== null && ts !== null && ti >= ts ? 1 : 0;
+    }
+    if (v !== 1 && prev === 1 && !isDhw) radEnd = t;
     if (v !== 1) isDhw = 0;
     dhw.push([t, v === null ? null : isDhw]); prev = v;
   });
