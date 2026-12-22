@@ -482,6 +482,7 @@ function renderHistory() {
   const labels = days.map(d => fDayShort(d.date));
   // One chart, two axes: temperatures (lines, left, °C) and heating hours (bars, right, h).
   const em = energyModel(), o = baseOpts();
+  const gasBy = new Map(gasRows('0000', tomorrowIso(), em).map(d => [d.date, d.kwh])); // GRDF when known, else estimated
   const maxH = Math.max(1, ...days.map(d => d.heat_h || 0));
   o.scales.y.ticks.callback = v => v + '°';
   const tr = tRange(); applyRange(o.scales.y, tr);
@@ -490,7 +491,7 @@ function renderHistory() {
   applyRange(o.scales.y1, niceRange([maxH * 1.15], tr.n, true));
   o.plugins.tooltip.callbacks = { title: it => fDay(days[it[0].dataIndex].date),
     label: it => it.dataset.yAxisID === 'y1'
-      ? [` Chauffe : ${fH(it.parsed.y)}`, `   ≈ ${fKwh(kwhOf(it.parsed.y, em))} · ${fEur(totalEur(kwhOf(it.parsed.y, em)))}`]
+      ? [` Chauffe : ${fH(it.parsed.y)}`, `   ≈ ${fKwh(gasBy.get(days[it.dataIndex].date))} · ${fEur(totalEur(gasBy.get(days[it.dataIndex].date)))}`]
       : ` ${it.dataset.label} : ${fT(it.parsed.y)}` };
   const ln = (label, key, color, extra = {}) => ({ type: 'line', label, data: days.map(d => d[key]), borderColor: color, backgroundColor: color,
     yAxisID: 'y', order: 0, borderWidth: 2, pointRadius: days.length > 40 ? 0 : 3, pointHoverRadius: 5, tension: 0.25, ...extra });
@@ -519,7 +520,7 @@ function renderHistory() {
       { type: 'line', data: [], yAxisID: 'y1' }] } });
   }
   // Gas per day: GRDF when known, otherwise the estimate. Total = same rule as Conso > Total (both energies known).
-  const gasBy = new Map(gasRows('0000', tomorrowIso(), em).map(d => [d.date, d.kwh])), totBy = new Map(totalRows('0000', tomorrowIso(), em).map(d => [d.date, d.geur + d.eeur]));
+  const totBy = new Map(totalRows('0000', tomorrowIso(), em).map(d => [d.date, d.geur + d.eeur]));
   $('#day-list').innerHTML = `<div class="day-row day-head"><span>Jour</span><span class="c">Int.</span><span class="c">Ext.</span><span class="c">Chauffe</span><span class="c">Élec.</span><span class="c">Total</span></div>` +
     [...days, ...(S.histMore ? S.daily.filter(d => d.date && d.date < w.start).slice(-S.histMore) : [])].sort((x, y) => y.date.localeCompare(x.date)).map(d => `<div class="day-row" data-date="${d.date}"><span class="d">${fDay(d.date)}</span>
       <span class="c">${fT0(d.t_in)}<small>${fT0(d.t_in_min)} – ${fT0(d.t_in_max)}</small></span>
