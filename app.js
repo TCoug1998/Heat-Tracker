@@ -1022,7 +1022,7 @@ async function renderUsage() {
   $('#usage-list').innerHTML = items.map(i => `<div class="usage-row"><i style="background:${i.color}"></i>
     <div><div class="n">${i.name}<em>${i.tag}</em></div><div class="s">${pct(val(i))} ${eur ? 'de la facture' : 'de l’énergie'} · ${i.note}</div></div>
     <div class="v">${fv(val(i))}</div></div>`).join('') +
-    `<p class="hint">${gas.length} j de gaz (${gas.filter(d => d.measured).length} mesurés GRDF) · ${elec.length} j d’électricité${elecHoles(p.from, to) ? `, ${elecHoles(p.from, to)} j jamais transmis par Enedis (non comptés)` : ''}${es ? ` (${es.curveDays} avec la courbe 30 min, les autres répartis comme la moyenne)` : ''}. Répartition estimée : le gaz d’été sert de référence pour l’eau chaude et la cuisson, la courbe Linky sépare talon, gros appareils et petits usages.</p>`;
+    `<p class="hint">${gas.length} j de gaz (${gas.filter(d => d.measured).length} mesurés GRDF) · ${elec.length} j d’électricité${elecHoles(p.from, to) ? `, ${elecHoles(p.from, to)} j jamais transmis par Enedis (non comptés)` : ''}${elec.some(d => S.cfg.elec_spread && d.date >= S.cfg.elec_spread.from && d.date <= S.cfg.elec_spread.to) ? ', dont 30 j répartis d’après l’index du compteur' : ''}${es ? ` (${es.curveDays} avec la courbe 30 min, les autres répartis comme la moyenne)` : ''}. Répartition estimée : le gaz d’été sert de référence pour l’eau chaude et la cuisson, la courbe Linky sépare talon, gros appareils et petits usages.</p>`;
 }
 
 // Now view: electricity block (Linky data stop at yesterday).
@@ -1102,7 +1102,7 @@ function renderSettings() {
   Object.keys(DEFAULT_CFG.alerts).forEach(k => { af[k + '_on'].checked = !!al[k].on; af[k].value = al[k].value; }); g.use_calibration.checked = !!S.cfg.use_calibration;
   $('#price-list').innerHTML = [['gas', 'Gaz'], ['elec', 'Électricité']].map(([k, n]) => { const l = S.cfg.tariffs?.[k] || []; return !l.length ? '' :
     `<table class="periods"><tr><th>${n}</th><th>€ / kWh</th><th>Abo. € / an</th></tr>${[...l].reverse().map(t => `<tr><td>${fDayShort(t.from)}/${t.from.slice(0, 4)}</td><td>${t.approx ? '≈ ' : ''}${nf5.format(t.price)}</td><td>${t.sub_unsure ? '? ' : ''}${nf2.format(t.sub)}</td></tr>`).join('')}</table>`; }).join('')
-    + '<p class="hint">≈ lu sur le graphique ENGIE (± 0,0005 €). ? à confirmer sur le contrat.</p>';
+    + (Object.values(S.cfg.tariffs || {}).flat().some(t => t.approx || t.sub_unsure) ? '<p class="hint">≈ lu sur le graphique ENGIE (± 0,0005 €). ? à confirmer sur le contrat.</p>' : '<p class="hint">Prix relevés sur l’espace client ENGIE.</p>');
   renderReminderList();
   const tf = $('#tuya-form'); tf.tuya_trial_expires.value = S.cfg.tuya_trial_expires || '';
   $('#tuya-status').textContent = tuyaLine(tuyaStatus());
