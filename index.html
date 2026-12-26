@@ -243,15 +243,16 @@
     <form id="cfg-form" class="card form">
       <label>Puissance de la chaudière (kW)<input name="boiler_kw" type="number" step="0.1" inputmode="decimal"></label>
       <label>Charge moyenne en chauffe (%)<input name="load_pct" type="number" step="1" inputmode="numeric"></label>
-      <label>Prix du gaz (€ / kWh TTC)<input name="gas_price_eur_kwh" type="number" step="0.0001" inputmode="decimal"></label>
+      <label>Prix du gaz (€ / kWh TTC)<input name="gas_price_eur_kwh" type="number" step="0.00001" inputmode="decimal"></label>
       <label>Coefficient de conversion (kWh / m³)<input name="m3_to_kwh" type="number" step="0.01" inputmode="decimal"></label>
       <label>Abonnement gaz (€ / an TTC)<input name="subscription_eur_year" type="number" step="0.01" inputmode="decimal"></label>
       <label>Consommation annuelle de référence (kWh / an)<input name="car_kwh" type="number" step="1" inputmode="numeric"></label>
-      <label>Prix de l'électricité (€ / kWh TTC)<input name="elec_price_eur_kwh" type="number" step="0.0001" inputmode="decimal"></label>
+      <label>Prix de l'électricité (€ / kWh TTC)<input name="elec_price_eur_kwh" type="number" step="0.00001" inputmode="decimal"></label>
       <label>Abonnement électricité (€ / an TTC)<input name="elec_subscription_eur_year" type="number" step="0.01" inputmode="decimal"></label>
       <label class="check"><input name="use_calibration" type="checkbox"> Caler l'estimation sur les relevés du compteur</label>
-      <p class="hint">Prix et coefficient figurent sur ta facture de gaz. Ces réglages sont partagés entre tous les téléphones.</p>
+      <p class="hint">Prix et coefficient figurent sur ta facture de gaz. Un prix modifié s'applique à partir du 1er du mois en cours, les mois passés gardent le leur. Ces réglages sont partagés entre tous les téléphones.</p>
       <button class="btn" type="submit">Enregistrer</button>
+      <details><summary>Prix appliqués, par date</summary><div id="price-list"></div></details>
     </form>
 
     <h2>Alertes</h2>
@@ -300,7 +301,7 @@
     </details>
     <details><summary>Détails techniques</summary><pre id="diag" class="diag">–</pre></details>
     </div>
-    <p class="hint center">Heat Tracker · v1.40</p>
+    <p class="hint center">Heat Tracker · v1.41</p>
   </section>
 </main>
 

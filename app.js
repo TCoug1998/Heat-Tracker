@@ -10,7 +10,7 @@ const DEFAULT_CFG = { boiler_kw: 24, load_factor: 0.6, gas_price_eur_kwh: 0.12, 
   use_calibration: true, tuya_trial_expires: '', reminders: [], subscription_eur_year: 0, car_kwh: 0, elec_price_eur_kwh: 0, elec_subscription_eur_year: 0,
   alerts: { low_in: { on: false, value: 15 }, high_in: { on: false, value: 24 }, long_heat: { on: false, value: 3 } }, mapping: { temp_in: '', temp_set: '', heating: '', heating_on_values: [] } };
 
-const S = { cfg: { ...DEFAULT_CFG }, state: {}, daily: [], meter: [], elecDaily: [], weatherDaily: [], gasDaily: [], energy: 'total', elecGroup: 'day', totalGroup: 'day', totalUnit: 'eur', usageMode: 'month', usageMonth: new Date().toISOString().slice(0, 7), usageUnit: 'eur', house: null, houseEdit: null, months: new Map(), charts: {},
+const S = { cfg: { ...DEFAULT_CFG }, state: {}, daily: [], meter: [], elecDaily: [], weatherDaily: [], gasDaily: [], energy: 'total', elecGroup: 'day', totalGroup: 'day', totalUnit: 'eur', usageMode: 'month', usageMonth: new Date(Date.now() - new Date().getTimezoneOffset() * 60e3).toISOString().slice(0, 7), usageUnit: 'eur', house: null, houseEdit: null, months: new Map(), charts: {},
   view: 'now', histDays: '7', histOffset: 0, histMore: 0, consoDays: '30', group: 'day', dayDate: null };
 
 /* ------------------------------------------------------------------ formatting */
@@ -21,6 +21,7 @@ const nf5 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 5 });
 const ok = v => v !== null && v !== undefined && v !== '' && !Number.isNaN(v);
 const fT = v => ok(v) ? nf1.format(v) + ' °C' : '–';
 const fT0 = v => ok(v) ? nf1.format(v) + '°' : '–';
+const dT = (x, y) => ok(x) && ok(y) ? (y >= x ? '+' : '') + nf1.format(y - x) + '°' : '–';
 const fH = h => { if (!ok(h)) return '–'; const m = Math.round(h * 60); return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
 const fKwh = v => ok(v) ? (v < 100 ? nf1 : nf0).format(v) + ' kWh' : '–';
 const fEur = v => ok(v) ? nf2.format(v) + ' €' : '–';
@@ -105,7 +106,7 @@ async function loadAll() {
       readFile('data/elec_daily.csv').catch(() => null), readFile('data/weather_daily.csv').catch(() => null), readFile('data/gas_daily.csv').catch(() => null)]);
     S.elecDaily = parseCsv(elec).filter(r => r.date && num(r.kwh) !== null).map(r => ({ date: r.date, kwh: num(r.kwh) }));
     S.weatherDaily = parseCsv(wd).filter(r => r.date && num(r.t_out) !== null).map(r => ({ date: r.date, t_out: num(r.t_out) }));
-    S.gasDaily = parseCsv(gd).filter(r => r.date && num(r.kwh) !== null).map(r => ({ date: r.date, kwh: num(r.kwh) }));
+    S.gasDaily = parseCsv(gd).filter(r => r.date && num(r.kwh) !== null).map(r => ({ date: r.date, kwh: num(r.kwh), m3: num(r.m3) }));
     S.cfg = { ...DEFAULT_CFG, ...(cfg ? JSON.parse(cfg) : {}) };
     S.state = state ? JSON.parse(state) : {};
     S.daily = daily ? JSON.parse(daily) : [];
@@ -208,6 +209,13 @@ function resample(s, a, b) {
   }
   return { xs, tin, tset, out, heat, dhw };
 }
+// Exact burner hours over [a, b], same rule as the collector (the 5-min grid is only for drawing).
+function heatHours(pts, a, b) {
+  let ms = 0, known = 0;
+  pts.forEach(([t, v], i) => { const e = Math.min(i + 1 < pts.length ? pts[i + 1][0] : b, t + HOLD, b), s = Math.max(t, a);
+    if (e > s) { known += e - s; if (v === 1) ms += e - s; } });
+  return known ? ms / HOUR : null;
+}
 function statsOf(g) {
   const vals = a => a.filter(ok);
   const avg = a => { const v = vals(a); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
@@ -220,34 +228,58 @@ function statsOf(g) {
 
 /* ------------------------------------------------------------------ energy model */
 function meterPeriods() {
-  const byDate = new Map(S.daily.map(d => [d.date, d]));
+  const byDate = new Map(S.daily.map(d => [d.date, d])), grdf = new Map(S.gasDaily.map(d => [d.date, d.kwh]));
   const k = +S.cfg.m3_to_kwh || 11.2, base = (+S.cfg.boiler_kw || 0) * (+S.cfg.load_factor || 0);
   const out = [];
   for (let i = 1; i < S.meter.length; i++) {
     const p = S.meter[i - 1], q = S.meter[i];
     const m3 = num(q.index_m3) - num(p.index_m3);
-    let h = 0, full = true, n = 0;
+    let h = 0, full = true, n = 0, gk = 0, gn = 0;
     for (let d = parseDate(p.date); isoDate(d) < q.date; d.setDate(d.getDate() + 1)) {
       const r = byDate.get(isoDate(d)); n++;
+      if (grdf.has(isoDate(d))) { gk += grdf.get(isoDate(d)); gn++; }
       if (!r || r.heat_h == null || (r.coverage ?? 1) < 0.8) full = false; else h += r.heat_h;
     }
-    out.push({ from: p.date, to: q.date, days: n, m3, kwh: m3 * k, heatH: h, full, est: h * base });
+    out.push({ from: p.date, to: q.date, days: n, m3, kwh: gn === n ? gk : m3 * k, heatH: h, full, est: h * base });
   }
   return out;
 }
+// kW while the burner runs = GRDF kWh / burner hours, refitted at every import on the last 14 measured days fully tracked by
+// the plug (from cfg.model_from: burner hours before the 2nd radiator / new valve settings are not comparable).
+// Fallback: meter periods, then boiler_kw x load_factor.
 function energyModel() {
-  const base = (+S.cfg.boiler_kw || 0) * (+S.cfg.load_factor || 0);
-  const per = meterPeriods().filter(p => p.full && p.heatH > 0 && p.m3 >= 0);
-  const h = per.reduce((s, p) => s + p.heatH, 0), kwh = per.reduce((s, p) => s + p.kwh, 0);
-  const cal = h > 5 ? { kw: kwh / h, days: per.reduce((s, p) => s + p.days, 0) } : null;
+  const base = (+S.cfg.boiler_kw || 0) * (+S.cfg.load_factor || 0), sum = (a, k) => a.reduce((s, d) => s + d[k], 0);
+  const by = new Map(S.daily.map(d => [d.date, d]));
+  const fit = S.gasDaily.filter(d => d.date >= (S.cfg.model_from || '0000')).map(d => ({ ...d, h: by.get(d.date) }))
+    .filter(d => d.h && ok(d.h.heat_h) && (d.h.coverage ?? 0) > 0.95).map(d => ({ kwh: d.kwh, heatH: d.h.heat_h, days: 1 })).slice(-14);
+  const src = fit.length >= 2 ? fit : meterPeriods().filter(p => p.full && p.heatH > 0 && p.m3 >= 0);
+  const h = sum(src, 'heatH'), cal = h > 5 ? { kw: sum(src, 'kwh') / h, days: sum(src, 'days') } : null;
   const useCal = S.cfg.use_calibration && cal;
   return { kw: useCal ? cal.kw : base, base, cal, calibrated: !!useCal };
 }
 const kwhOf = (h, em = energyModel()) => ok(h) ? h * em.kw : null;
-const eurOf = kwh => ok(kwh) ? kwh * (+S.cfg.gas_price_eur_kwh || 0) : null;   // gas only
-const subDay = () => (+S.cfg.subscription_eur_year || 0) / 365;                   // subscription per day
-const totalEur = (kwh, days = 1) => ok(kwh) ? eurOf(kwh) + days * subDay() : null; // real cost: gas + subscription
-const costSub = (kwh, days = 1) => subDay() ? `gaz ${fEur(eurOf(kwh))} + abo. ${fEur(days * subDay())}` : '';
+// Prices change over time: S.cfg.tariffs = { gas: [{ from, price, sub }], elec: [...] }, sorted by date. Each day is costed
+// at the price in force that day; the flat settings (current price) are only the fallback.
+function tariff(kind, date = todayIso()) {
+  const l = S.cfg.tariffs?.[kind];
+  if (l?.length) return l.filter(t => t.from <= date).pop() || l[0];
+  return kind === 'gas' ? { price: +S.cfg.gas_price_eur_kwh || 0, sub: +S.cfg.subscription_eur_year || 0 }
+    : { price: +S.cfg.elec_price_eur_kwh || 0, sub: +S.cfg.elec_subscription_eur_year || 0 };
+}
+// The gas price is indexed and changes every month: true while the current month has no price of its own.
+const gasPriceLate = () => { const l = S.cfg.tariffs?.gas; return !!l?.length && l[l.length - 1].from < todayIso().slice(0, 7) + '-01'; };
+// Cost of a set of days ({ date, kwh }): energy and subscription, each day at its own price.
+function costOf(kind, rows) {
+  const o = { energy: 0, sub: 0, eur: 0 };
+  rows.forEach(d => { const t = tariff(kind, d.date); o.energy += d.kwh * t.price; o.sub += t.sub / 365; });
+  o.eur = o.energy + o.sub; return o;
+}
+// Cost of kWh over n days that all share the price of `date` (one day, or days of one month).
+const gasEur = (kwh, date = todayIso(), days = 1) => { const t = tariff('gas', date); return ok(kwh) ? kwh * t.price + days * t.sub / 365 : null; };
+const elecEur = (kwh, date = todayIso(), days = 1) => { const t = tariff('elec', date); return ok(kwh) ? kwh * t.price + days * t.sub / 365 : null; };
+const splitTxt = (kind, c) => c.sub ? `${kind === 'gas' ? 'gaz' : 'élec.'} ${fEur(c.energy)} + abo. ${fEur(c.sub)}` : '';
+const daySplit = (kwh, date = todayIso()) => ok(kwh) ? splitTxt('gas', costOf('gas', [{ date, kwh }])) : '';
+const priceTxt = kind => { const t = tariff(kind); return `${nf5.format(t.price)} €/kWh${t.sub ? ` + abonnement ${nf2.format(t.sub)} €/an (${fEur(t.sub / 365)}/jour)` : ''}${kind === 'gas' && gasPriceLate() ? ' (prix du mois à confirmer)' : ''}`; };
 
 function rangeStart(sel) {
   if (sel === 'all') return '0000';
@@ -264,8 +296,11 @@ function gasRows(from, to, em) {
   const gasBy = new Map(S.gasDaily.filter(inRange).map(d => [d.date, d.kwh]));
   return [...new Set([...heatBy.keys(), ...gasBy.keys()])].sort().map(date => {
     const h = heatBy.get(date), m = gasBy.get(date), t = outBy.get(date);
-    return { date, measured: ok(m), kwh: ok(m) ? m : h.heat_h * em.kw, heat_h: h ? h.heat_h : null, t_out: t,
-      dju: h && ok(h.dju) ? h.dju : (ok(t) ? Math.max(0, base - t) : null), coverage: h ? h.coverage : 1 };
+    // Past day with a hole in the plug data: burner hours scaled to 24 h.
+    const cov = h ? h.coverage ?? 1 : 1, scale = date < todayIso() && cov >= 0.5 && cov < 0.99 ? 1 / cov : 1;
+    // DJU from the daily mean for every day (older days only have the mean), so that periods are comparable.
+    return { date, measured: ok(m), kwh: ok(m) ? m : h.heat_h * scale * em.kw, heat_h: h ? h.heat_h : null, t_out: t,
+      dju: ok(t) ? Math.max(0, base - t) : null, coverage: cov };
   });
 }
 const tomorrowIso = () => { const d = new Date(); d.setDate(d.getDate() + 1); return isoDate(d); };
@@ -454,11 +489,12 @@ async function renderNow() {
   timeTempChart('c-24h', g, a, now);
   const ti = g.xs.findIndex(x => x >= +midnight);
   const today = statsOf({ tin: g.tin.slice(ti), out: g.out.slice(ti), heat: g.heat.slice(ti) });
+  today.heatH = heatHours(s.heat, +midnight, now);
   const em = energyModel(), kwh = kwhOf(today.heatH, em);
   $('#today-heat').textContent = fH(today.heatH);
   $('#today-kwh').textContent = fKwh(kwh);
-  $('#today-eur').textContent = fEur(totalEur(kwh));
-  $('#today-eur-sub').textContent = costSub(kwh);
+  $('#today-eur').textContent = fEur(gasEur(kwh));
+  $('#today-eur-sub').textContent = daySplit(kwh);
   S.runH = currentRunH(g); renderReminder();
   $('#today-avg').innerHTML = `${fT0(today.tin)} <small>/</small> ${fT0(today.out)}`;
   await renderNowElec();
@@ -482,7 +518,8 @@ function renderHistory() {
   const labels = days.map(d => fDayShort(d.date));
   // One chart, two axes: temperatures (lines, left, °C) and heating hours (bars, right, h).
   const em = energyModel(), o = baseOpts();
-  const gasBy = new Map(gasRows('0000', tomorrowIso(), em).map(d => [d.date, d.kwh])); // GRDF when known, else estimated
+  const gr = gasRows('0000', tomorrowIso(), em), est = new Set(gr.filter(d => !d.measured).map(d => d.date)), q = d => est.has(d) ? '≈ ' : '';
+  const gasBy = new Map(gr.map(d => [d.date, d.kwh])); // GRDF when known, else estimated
   const maxH = Math.max(1, ...days.map(d => d.heat_h || 0));
   o.scales.y.ticks.callback = v => v + '°';
   const tr = tRange(); applyRange(o.scales.y, tr);
@@ -491,7 +528,7 @@ function renderHistory() {
   applyRange(o.scales.y1, niceRange([maxH * 1.15], tr.n, true));
   o.plugins.tooltip.callbacks = { title: it => fDay(days[it[0].dataIndex].date),
     label: it => it.dataset.yAxisID === 'y1'
-      ? [` Chauffe : ${fH(it.parsed.y)}`, `   ≈ ${fKwh(gasBy.get(days[it.dataIndex].date))} · ${fEur(totalEur(gasBy.get(days[it.dataIndex].date)))}`]
+      ? [` Chauffe : ${fH(it.parsed.y)}`, `   ${q(days[it.dataIndex].date)}${fKwh(gasBy.get(days[it.dataIndex].date))} · ${fEur(gasEur(gasBy.get(days[it.dataIndex].date), days[it.dataIndex].date))}`]
       : ` ${it.dataset.label} : ${fT(it.parsed.y)}` };
   const ln = (label, key, color, extra = {}) => ({ type: 'line', label, data: days.map(d => d[key]), borderColor: color, backgroundColor: color,
     yAxisID: 'y', order: 0, borderWidth: 2, pointRadius: days.length > 40 ? 0 : 3, pointHoverRadius: 5, tension: 0.25, ...extra });
@@ -513,7 +550,7 @@ function renderHistory() {
     applyRange(eo.scales.y, niceRange([Math.max(1, ...ek.filter(ok)) * 1.15], tr.n, true));
     eo.scales.y1 = { position: 'right', grid: { display: false }, border: { display: false }, ticks: { display: false }, afterFit: s => (s.width = AXIS_W) };
     eo.plugins.tooltip.callbacks = { title: it => fDay(days[it[0].dataIndex].date),
-      label: it => ok(it.parsed.y) ? ` ${fKwh(it.parsed.y)} · ${fEur(elecEur(it.parsed.y))}` : ' pas encore reçu (arrive le lendemain matin)' };
+      label: it => ok(it.parsed.y) ? ` ${fKwh(it.parsed.y)} · ${fEur(elecEur(it.parsed.y, days[it.dataIndex].date))}` : ' pas encore reçu (arrive le lendemain matin)' };
     put('c-hist-elec', { type: 'bar', options: eo, plugins: [crosshair, barLabels(v => ok(v) && v > 0 ? nf1.format(v) : '')], data: { labels, datasets: [
       { type: 'bar', label: 'Électricité', data: ek, yAxisID: 'y', backgroundColor: css('--series-elec') + 'bb', borderRadius: { topLeft: 4, topRight: 4 },
         borderSkipped: 'bottom', maxBarThickness: 26, categoryPercentage: .8, barPercentage: .9 },
@@ -525,9 +562,9 @@ function renderHistory() {
     [...days, ...(S.histMore ? S.daily.filter(d => d.date && d.date < w.start).slice(-S.histMore) : [])].sort((x, y) => y.date.localeCompare(x.date)).map(d => `<div class="day-row" data-date="${d.date}"><span class="d">${fDay(d.date)}</span>
       <span class="c">${fT0(d.t_in)}<small>${fT0(d.t_in_min)} – ${fT0(d.t_in_max)}</small></span>
       <span class="c">${fT0(d.t_out)}<small>${fT0(d.t_out_min)} – ${fT0(d.t_out_max)}</small></span>
-      <span class="c">${fH(d.heat_h)}<small>${fKwh(gasBy.get(d.date))}</small>${gasBy.has(d.date) ? `<small class="eur">${fEur(totalEur(gasBy.get(d.date)))}</small>` : ''}</span>
-      <span class="c">${elecBy.has(d.date) ? `${nf1.format(elecBy.get(d.date))}<small>kWh</small><small class="eur">${fEur(elecEur(elecBy.get(d.date)))}</small>` : '–'}</span>
-      <span class="c tot">${totBy.has(d.date) ? fEur(totBy.get(d.date)) : '–'}</span></div>`).join('');
+      <span class="c">${fH(d.heat_h)}<small>${q(d.date)}${fKwh(gasBy.get(d.date))}</small>${gasBy.has(d.date) ? `<small class="eur">${q(d.date)}${fEur(gasEur(gasBy.get(d.date), d.date))}</small>` : ''}</span>
+      <span class="c">${elecBy.has(d.date) ? `${nf1.format(elecBy.get(d.date))}<small>kWh</small><small class="eur">${fEur(elecEur(elecBy.get(d.date), d.date))}</small>` : '–'}</span>
+      <span class="c tot">${totBy.has(d.date) ? q(d.date) + fEur(totBy.get(d.date)) : '–'}</span></div>`).join('');
   const older = S.daily.filter(d => d.date && d.date < w.start).length;
   $('#hist-more').hidden = !S.histMore ? older === 0 : older <= S.histMore;
 }
@@ -537,18 +574,18 @@ async function renderDay() {
   const b = Math.min(+d1, Date.now());
   $('#day-title').textContent = d0.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
   $('#day-next').disabled = isoDate(d1) > isoDate(new Date());
-  const g = resample(await seriesBetween(a, b), a, b);
-  const st = statsOf(g), row = S.daily.find(r => r.date === date) || {};
-  const heatH = st.heatH ?? row.heat_h, em = energyModel(), grdf = S.gasDaily.find(r => r.date === date);
-  const kwh = grdf ? grdf.kwh : kwhOf(heatH, em); // GRDF when known, as in the day list
+  const s = await seriesBetween(a, b), g = resample(s, a, b);
+  const st = { ...statsOf(g), heatH: heatHours(s.heat, a, b) }, row = S.daily.find(r => r.date === date) || {};
+  const heatH = date < todayIso() ? row.heat_h ?? st.heatH : st.heatH ?? row.heat_h, em = energyModel(), grdf = S.gasDaily.find(r => r.date === date);
+  const kwh = grdf ? grdf.kwh : date < todayIso() ? gasRows(date, isoDate(d1), em)[0]?.kwh : kwhOf(heatH, em); // GRDF when known, as in the day list
   $('#day-tiles').innerHTML = [
     ['Intérieur moy.', fT(row.t_in ?? st.tin), `${fT0(st.tinMin)} – ${fT0(st.tinMax)}`],
     ['Extérieur moy.', fT(row.t_out ?? st.out), `${fT0(st.outMin)} – ${fT0(st.outMax)}`],
     ['Chauffe', fH(heatH), ok(heatH) ? nf0.format(heatH / 24 * 100) + ' % du temps' : ''],
-    ['Énergie / coût', fKwh(kwh), `${fEur(totalEur(kwh))}${subDay() ? ' <small>(' + costSub(kwh) + ')</small>' : ''}`],
+    [grdf ? 'Gaz · mesuré' : 'Gaz · estimé', (grdf ? '' : '≈ ') + fKwh(kwh), `${fEur(gasEur(kwh, date))}${daySplit(kwh, date) ? ' <small>(' + daySplit(kwh, date) + ')</small>' : ''}`],
   ].map(([l, v, s]) => `<div class="tile"><div class="label">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
   timeTempChart('c-day', g, a, +d1);
-  elecDayChart(a, +d1);
+  elecDayChart(a, +d1, date);
 }
 
 function groupKey(date, g) {
@@ -578,18 +615,18 @@ function renderConso() {
   if (S.energy === 'total') { renderTotal(); return; }
   const days = rangeDays(S.consoDays).filter(d => ok(d.heat_h)), em = energyModel();
   const base = +S.cfg.dju_base || 18, gdays = gasRows(rangeStart(S.consoDays), tomorrowIso(), em);
-  const H = days.reduce((s, d) => s + d.heat_h, 0), kwh = gdays.reduce((s, d) => s + d.kwh, 0);
+  const H = days.reduce((s, d) => s + d.heat_h, 0), kwh = gdays.reduce((s, d) => s + d.kwh, 0), gc = costOf('gas', gdays);
   const nMes = gdays.filter(d => d.measured).length, nEst = gdays.length - nMes;
-  const dd = gdays.filter(d => ok(d.dju)), dju = dd.reduce((s, d) => s + d.dju, 0), kwhDju = dd.reduce((s, d) => s + d.kwh, 0);
+  const dd = gdays.filter(d => ok(d.dju) && d.date < todayIso()), dju = dd.reduce((s, d) => s + d.dju, 0), kwhDju = dd.reduce((s, d) => s + d.kwh, 0);
   $('#conso-tiles').innerHTML = [
     ['Chauffe', fH(H), `${days.length} jour${days.length > 1 ? 's' : ''} suivi${days.length > 1 ? 's' : ''} par le thermostat`],
     ['Énergie', fKwh(kwh), nMes ? `${nMes} j mesurés GRDF${nEst ? ` · ${nEst} j estimés` : ''}` : (em.calibrated ? 'estimée, calée sur compteur' : 'estimée, modèle chaudière')],
-    ['Coût', fEur(totalEur(kwh, gdays.length)), subDay() ? costSub(kwh, gdays.length) : `${nf5.format(+S.cfg.gas_price_eur_kwh || 0)} €/kWh`],
+    ['Coût', fEur(gc.eur), splitTxt('gas', gc) || priceTxt('gas')],
     ['kWh par DJU', dju > 0 ? nf1.format(kwhDju / dju) : '–', `${nf0.format(dju)} DJU (base ${base})`],
   ].map(([l, v, s]) => `<div class="tile"><div class="label">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
 
   const groups = new Map(), inBy = new Map(S.daily.map(d => [d.date, d.t_in]));
-  gdays.forEach(d => { const k = groupKey(d.date, S.group); const o = groups.get(k) || { h: 0, n: 0, ts: 0, tn: 0, is: 0, in: 0, mes: 0, est: 0 }; o.h += d.heat_h || 0; o.n++;
+  gdays.forEach(d => { const k = groupKey(d.date, S.group); const o = groups.get(k) || { h: 0, n: 0, ts: 0, tn: 0, is: 0, in: 0, mes: 0, est: 0, eur: 0 }; o.h += d.heat_h || 0; o.n++; o.eur += gasEur(d.kwh, d.date);
     const ti = inBy.get(d.date); if (ok(ti)) { o.is += ti; o.in++; }
     if (d.measured) o.mes += d.kwh; else o.est += d.kwh;
     if (ok(d.t_out)) { o.ts += d.t_out; o.tn++; } groups.set(k, o); });
@@ -603,7 +640,7 @@ function renderConso() {
   applyRange(o.scales.y1, tr);
   o.plugins.tooltip.callbacks = { label: it => { const g = groups.get(keys[it.dataIndex]);
     return it.dataset.yAxisID === 'y1' ? ` ${it.dataset.label} : ${fT(it.parsed.y)}`
-      : [` ${fKwh(it.parsed.y)} · ${fEur(totalEur(it.parsed.y, g.n))}`,
+      : [` ${fKwh(it.parsed.y)} · ${fEur(g.eur)}`,
         ...(g.mes && g.est ? [` dont mesuré GRDF : ${fKwh(g.mes)}`, ` dont estimé : ${fKwh(g.est)}`] : [g.mes ? ' Mesuré GRDF' : ' Estimé']),
         ...(g.h ? [` Chauffe : ${fH(g.h)}`] : [])]; } };
   put('c-conso', { type: 'bar', options: o, plugins: [crosshair, barLabels(v => v > 0 ? nf0.format(v) : '')], data: { labels: keys.map(k => groupLabel(k, S.group)), datasets: [
@@ -619,7 +656,7 @@ function renderConso() {
     ? `Estimation = heures de chauffe × ${nf1.format(em.kw)} kW (puissance moyenne mesurée grâce au compteur).`
     : `Estimation = heures de chauffe × ${nf1.format(+S.cfg.boiler_kw)} kW × ${nf0.format((+S.cfg.load_factor) * 100)} % de charge. Ajoute des relevés compteur pour la caler.`);
 
-  const pts = gdays.filter(d => ok(d.dju) && (d.measured || (d.coverage ?? 1) > 0.8));
+  const pts = gdays.filter(d => ok(d.dju) && d.date < todayIso() && (d.measured || (d.coverage ?? 1) > 0.8));
   const so = baseOpts();
   so.interaction = { mode: 'nearest', intersect: true };
   so.scales.x = { ...so.scales.x, type: 'linear', title: { display: true, text: 'DJU (froid du jour)', color: css('--text-secondary'), font: { size: 10 } },
@@ -637,20 +674,18 @@ function renderConso() {
 
 // Same-length period just before the selected one, compared on heating, energy, cost and cold.
 function periodStats(days) {
-  const hd = days.filter(d => ok(d.heat_h)), kwh = days.reduce((s, d) => s + d.kwh, 0);
+  const hd = days.filter(d => ok(d.heat_h) && d.coverage > 0.95), kwh = days.reduce((s, d) => s + d.kwh, 0);
   const outs = days.map(d => d.t_out).filter(ok), dd = days.filter(d => ok(d.dju)), dju = dd.reduce((s, d) => s + d.dju, 0);
   return { n: days.length, mes: days.filter(d => d.measured).length, heatPerDay: hd.length ? hd.reduce((s, d) => s + d.heat_h, 0) / hd.length : null,
-    kwh, eur: totalEur(kwh, days.length), out: outs.length ? outs.reduce((a, b) => a + b, 0) / outs.length : null,
+    kwh, eur: costOf('gas', days).eur, out: outs.length ? outs.reduce((a, b) => a + b, 0) / outs.length : null,
     dju, perDju: dju > 0 ? dd.reduce((s, d) => s + d.kwh, 0) / dju : null };
 }
 function renderCompare(em) {
   const box = $('#compare'), sel = S.consoDays;
   if (sel === 'all') { box.innerHTML = '<p class="hint">Choisis 7 j, 30 j ou Saison pour comparer avec la période précédente.</p>'; return; }
-  const start = rangeStart(sel), cur = gasRows(start, tomorrowIso(), em);
+  const w = comparePeriods(sel), cur = gasRows(w.from, w.to, em);
   if (!cur.length) { box.innerHTML = '<p class="hint">Pas encore de données sur cette période.</p>'; return; }
-  const first = parseDate(start), span = Math.round((new Date().setHours(0, 0, 0, 0) - first) / DAY) + 1;
-  const pa = new Date(first); pa.setDate(pa.getDate() - span);
-  const prev = gasRows(isoDate(pa), start, em);
+  const prev = gasRows(w.prev, w.from, em);
   if (!prev.length) { box.innerHTML = '<p class="hint">Pas encore de période précédente à comparer.</p>'; return; }
   const a = periodStats(prev), b = periodStats(cur);
   const pct = (x, y) => ok(x) && ok(y) && x ? (y >= x ? '+' : '') + nf0.format((y / x - 1) * 100) + ' %' : '–';
@@ -661,15 +696,12 @@ function renderCompare(em) {
     ${row('Chauffe / jour', a.heatPerDay, b.heatPerDay, fH)}
     ${row('Énergie / jour', perDay(a, 'kwh'), perDay(b, 'kwh'), fKwh)}
     ${row('Coût / jour', perDay(a, 'eur'), perDay(b, 'eur'), fEur)}
-    ${row('Ext. moyenne', a.out, b.out, fT0, 'up')}
+    <tr><td>Ext. moyenne</td><td>${fT0(a.out)}</td><td>${fT0(b.out)}</td><td>${dT(a.out, b.out)}</td></tr>
     ${row('kWh par DJU', a.perDju, b.perDju, v => ok(v) ? nf1.format(v) : '–')}</table>
     <p class="hint">${ok(a.perDju) && ok(b.perDju) ? `À froid égal, tu consommes <b>${pct(a.perDju, b.perDju)}</b> par rapport à la période précédente.` : 'Comparaison à froid égal disponible quand les deux périodes ont des DJU.'} Énergie mesurée par GRDF (${a.mes + b.mes} j), sinon estimée (${a.n + b.n - a.mes - b.mes} j).</p>`;
 }
 // Bill estimate, like the supplier app: this month so far, end-of-month projection, contract reference.
 /* ------------------------------------------------------------------ electricity (Linky) */
-const elecSubDay = () => (+S.cfg.elec_subscription_eur_year || 0) / 365;
-const elecEur = (kwh, days = 1) => ok(kwh) ? kwh * (+S.cfg.elec_price_eur_kwh || 0) + days * elecSubDay() : null;
-const elecCostSub = (kwh, days = 1) => elecSubDay() ? `élec. ${fEur(kwh * (+S.cfg.elec_price_eur_kwh || 0))} + abo. ${fEur(days * elecSubDay())}` : '';
 function elecRange(sel) {
   if (sel === 'all') return S.elecDaily;
   const first = rangeDays(sel)[0]?.date, today = new Date(); today.setHours(0, 0, 0, 0);
@@ -690,18 +722,18 @@ async function renderElec() {
     $('#elec-empty').hidden = false; return;
   }
   $('#elec-empty').hidden = true; $('#elec-chart-card').hidden = false; $('#elec-estimate-card').hidden = false;
-  const days = elecRange(S.consoDays), kwh = days.reduce((s, d) => s + d.kwh, 0), n = days.length;
+  const days = elecRange(S.consoDays), kwh = days.reduce((s, d) => s + d.kwh, 0), n = days.length, ec = costOf('elec', days);
   const base = await baseLoadW();
   $('#elec-tiles').innerHTML = [
     ['Électricité', fKwh(kwh), `${n} jour${n > 1 ? 's' : ''} · compteur Linky`],
-    ['Coût', fEur(elecEur(kwh, n)), elecSubDay() ? elecCostSub(kwh, n) : `${nf5.format(+S.cfg.elec_price_eur_kwh || 0)} €/kWh`],
-    ['Par jour', fKwh(n ? kwh / n : null), n ? fEur(elecEur(kwh / n)) + ' / jour' : ''],
+    ['Coût', fEur(ec.eur), splitTxt('elec', ec) || priceTxt('elec')],
+    ['Par jour', fKwh(n ? kwh / n : null), n ? fEur(ec.eur / n) + ' / jour' : ''],
     ['Talon', ok(base) ? nf0.format(base) + ' W' : '–', ok(base) ? `≈ ${fKwh(base * 24 / 1000)} / jour en continu` : 'courbe 30 min pas encore reçue'],
   ].map(([l, v, s]) => `<div class="tile"><div class="label">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
 
   const outBy = outDaily(), inBy = new Map(S.daily.map(d => [d.date, d.t_in]));
   const groups = new Map(), from = groupStart(days[0]?.date, S.elecGroup);
-  S.elecDaily.filter(d => d.date >= from && (S.elecGroup !== 'day' || days.includes(d))).forEach(d => { const k = groupKey(d.date, S.elecGroup); const o = groups.get(k) || { kwh: 0, n: 0, ts: 0, tn: 0, is: 0, in: 0 }; o.kwh += d.kwh; o.n++;
+  S.elecDaily.filter(d => d.date >= from && (S.elecGroup !== 'day' || days.includes(d))).forEach(d => { const k = groupKey(d.date, S.elecGroup); const o = groups.get(k) || { kwh: 0, eur: 0, n: 0, ts: 0, tn: 0, is: 0, in: 0 }; o.kwh += d.kwh; o.eur += elecEur(d.kwh, d.date); o.n++;
     const t = outBy.get(d.date); if (ok(t)) { o.ts += t; o.tn++; }
     const ti = inBy.get(d.date); if (ok(ti)) { o.is += ti; o.in++; } groups.set(k, o); });
   const keys = [...groups.keys()].sort(), o = baseOpts(), tr = tRange();
@@ -711,7 +743,7 @@ async function renderElec() {
     ticks: { color: css('--series-out'), font: { size: 10 }, callback: v => v + '°' }, afterFit: s => (s.width = AXIS_W) };
   applyRange(o.scales.y1, tr);
   o.plugins.tooltip.callbacks = { label: it => { const g = groups.get(keys[it.dataIndex]);
-    return it.dataset.yAxisID === 'y1' ? ` ${it.dataset.label} : ${fT(it.parsed.y)}` : ` ${fKwh(it.parsed.y)} · ${fEur(elecEur(it.parsed.y, g.n))}`; } };
+    return it.dataset.yAxisID === 'y1' ? ` ${it.dataset.label} : ${fT(it.parsed.y)}` : ` ${fKwh(it.parsed.y)} · ${fEur(g.eur)}`; } };
   put('c-elec', { type: 'bar', options: o, plugins: [crosshair, barLabels(v => v > 0 ? (v < 100 ? nf1 : nf0).format(v) : '')], data: { labels: keys.map(k => groupLabel(k, S.elecGroup)), datasets: [
     { type: 'line', label: 'Intérieur moy.', yAxisID: 'y1', order: 0, data: keys.map(k => { const g = groups.get(k); return g.in ? g.is / g.in : null; }),
       borderColor: css('--series-in'), backgroundColor: css('--series-in'), borderWidth: 2, pointRadius: keys.length > 40 ? 0 : 3, tension: 0.25, spanGaps: true },
@@ -727,19 +759,21 @@ async function renderElec() {
   const month = ok(avg) ? soFar + avg * (monthDays - mine.length) : null;
   const line = (l, k, eur, note) => `<tr><td>${l}${note ? `<span class="note">${note}</span>` : ''}</td><td>${fKwh(k)}</td><td><b>${fEur(eur)}</b></td></tr>`;
   $('#elec-estimate').innerHTML = `<table class="periods"><tr><th></th><th>Énergie</th><th>Coût</th></tr>
-    ${line(`${now.toLocaleDateString('fr-FR', { month: 'long' }).replace(/^./, c => c.toUpperCase())} à ce jour`, soFar, elecEur(soFar, mine.length), `${mine.length} jour${mine.length > 1 ? 's' : ''} relevé${mine.length > 1 ? 's' : ''} (jusqu'à hier)`)}
-    ${ok(month) ? line('Fin du mois', month, elecEur(month, monthDays), `rythme des ${recent.length} derniers jours`) : ''}
+    ${line(`${now.toLocaleDateString('fr-FR', { month: 'long' }).replace(/^./, c => c.toUpperCase())} à ce jour`, soFar, elecEur(soFar, todayIso(), mine.length), `${mine.length} jour${mine.length > 1 ? 's' : ''} relevé${mine.length > 1 ? 's' : ''} (jusqu'à hier)`)}
+    ${ok(month) ? line('Fin du mois', month, elecEur(month, todayIso(), monthDays), `rythme des ${recent.length} derniers jours`) : ''}
     </table>
-    <p class="hint">Coût = ${nf5.format(+S.cfg.elec_price_eur_kwh || 0)} €/kWh${elecSubDay() ? ` + abonnement ${nf2.format(+S.cfg.elec_subscription_eur_year)} €/an (${fEur(elecSubDay())}/jour)` : ''}. Données du compteur Linky, celles de la veille arrivent chaque matin vers 8 h.</p>`;
+    <p class="hint">Coût = ${priceTxt('elec')}. Données du compteur Linky, celles de la veille arrivent chaque matin vers 8 h.</p>`;
 }
 // Gas this month: days so far (GRDF measured or estimated) + the rest at the pace of the last 7 complete days.
 function gasMonth(em) {
-  const now = new Date(), mk = todayIso().slice(0, 7), monthDays = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), today = now.getDate();
+  const now = new Date(), mk = todayIso().slice(0, 7), monthDays = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const mine = gasRows(mk + '-01', tomorrowIso(), em), kwhSoFar = mine.reduce((s, d) => s + d.kwh, 0);
   const back = new Date(); back.setDate(back.getDate() - 40);
   const recent = gasRows(isoDate(back), todayIso(), em).slice(-7);
   const avg = recent.length ? recent.reduce((s, d) => s + d.kwh, 0) / recent.length : null;
-  return { mine, recent, kwhSoFar, kwhMonth: ok(avg) ? kwhSoFar + avg * (monthDays - today + (mine.some(d => d.date === todayIso()) ? 0 : 1)) : null };
+  // Projection = complete days + every other day of the month (today included) at the recent pace.
+  const full = mine.filter(d => d.date < todayIso());
+  return { mine, recent, kwhSoFar, kwhMonth: ok(avg) ? full.reduce((s, d) => s + d.kwh, 0) + avg * (monthDays - full.length) : null };
 }
 /* ------------------------------------------------------------------ gas + electricity */
 function elecMonth() {
@@ -753,7 +787,7 @@ function totalRows(from, to, em) {
   const elecBy = new Map(S.elecDaily.filter(d => d.date >= from && d.date < to).map(d => [d.date, d.kwh]));
   return gasRows(from, to, em).filter(d => elecBy.has(d.date)).map(d => {
     const ekwh = elecBy.get(d.date);
-    return { ...d, ekwh, geur: totalEur(d.kwh), eeur: elecEur(ekwh) };
+    return { ...d, ekwh, geur: gasEur(d.kwh, d.date), eeur: elecEur(ekwh, d.date) };
   });
 }
 // Total printed above a stack of bars.
@@ -813,8 +847,8 @@ function renderTotal() {
 
   // Bill: this month so far and end-of-month projection, per energy and together.
   const now = new Date(), today = now.getDate(), gm = gasMonth(em), el = elecMonth(), md = el.monthDays;
-  const gNow = totalEur(gm.kwhSoFar, today), gEnd = ok(gm.kwhMonth) ? totalEur(gm.kwhMonth, md) : null;
-  const eNow = elecEur(el.soFar, el.mine.length), eEnd = ok(el.month) ? elecEur(el.month, md) : null;
+  const gNow = gasEur(gm.kwhSoFar, todayIso(), today), gEnd = ok(gm.kwhMonth) ? gasEur(gm.kwhMonth, todayIso(), md) : null;
+  const eNow = elecEur(el.soFar, todayIso(), el.mine.length), eEnd = ok(el.month) ? elecEur(el.month, todayIso(), md) : null;
   const cell = (e, k) => `<td><b>${fEur(e)}</b><span class="note">${fKwh(k)}</span></td>`;
   const both = (a, b) => ok(a) && ok(b) ? a + b : null;
   $('#total-estimate').innerHTML = `<table class="periods"><tr><th></th><th>${now.toLocaleDateString('fr-FR', { month: 'long' }).replace(/^./, c => c.toUpperCase())} à ce jour</th><th>Fin du mois</th></tr>
@@ -826,19 +860,17 @@ function renderTotal() {
   // Same-length period just before.
   const box = $('#total-compare'), sel = S.consoDays;
   if (sel === 'all') { box.innerHTML = '<p class="hint">Choisis 7 j, 30 j ou Saison pour comparer avec la période précédente.</p>'; return; }
-  const span = Math.round((new Date().setHours(0, 0, 0, 0) - parseDate(start)) / DAY) + 1;
-  const pa = parseDate(start); pa.setDate(pa.getDate() - span);
-  const prev = totalRows(isoDate(pa), start, em);
-  if (!n || !prev.length) { box.innerHTML = '<p class="hint">Pas encore de période précédente avec les deux compteurs.</p>'; return; }
+  const w = comparePeriods(sel), prev = totalRows(w.prev, w.from, em), cur = totalRows(w.from, w.to, em);
+  if (!cur.length || !prev.length) { box.innerHTML = '<p class="hint">Pas encore de période précédente avec les deux compteurs.</p>'; return; }
   const st = r => { const m = r.length, s = k => r.reduce((a, d) => a + d[k], 0), outs = r.map(d => d.t_out).filter(ok);
     return { m, g: s('geur') / m, e: s('eeur') / m, t: (s('geur') + s('eeur')) / m, k: (s('kwh') + s('ekwh')) / m, out: outs.length ? outs.reduce((a, b) => a + b, 0) / outs.length : null }; };
-  const a = st(prev), b = st(rows);
+  const a = st(prev), b = st(cur);
   const pct = (x, y) => ok(x) && ok(y) && x ? (y >= x ? '+' : '') + nf0.format((y / x - 1) * 100) + ' %' : '–';
   const cls = (x, y, good) => !(ok(x) && ok(y) && x) || x === y ? '' : ((y < x) === (good === 'down') ? 'good' : 'bad');
   const row = (l, x, y, f, good = 'down') => `<tr><td>${l}</td><td>${f(x)}</td><td>${f(y)}</td><td class="${cls(x, y, good)}">${pct(x, y)}</td></tr>`;
   box.innerHTML = `<table class="periods"><tr><th></th><th>Avant<br>${a.m} j</th><th>Après<br>${b.m} j</th><th>Écart</th></tr>
     ${row('Gaz / jour', a.g, b.g, fEur)}${row('Électricité / jour', a.e, b.e, fEur)}${row('<b>Total / jour</b>', a.t, b.t, fEur)}
-    ${row('Énergie / jour', a.k, b.k, fKwh)}${row('Ext. moyenne', a.out, b.out, fT0, 'up')}</table>`;
+    ${row('Énergie / jour', a.k, b.k, fKwh)}<tr><td>Ext. moyenne</td><td>${fT0(a.out)}</td><td>${fT0(b.out)}</td><td>${dT(a.out, b.out)}</td></tr></table>`;
 }
 /* ------------------------------------------------------------------ house: contracts, meters, equipment */
 const HOUSE_GROUPS = ['Logement', 'Contrats', 'Compteurs', 'Chauffage', 'Électroménager et multimédia', 'Maison connectée', 'Autres'];
@@ -850,8 +882,8 @@ async function loadHouse() {
 }
 async function saveHouse(msg) { await writeFile('house.json', JSON.stringify(S.house, null, 1) + '\n', msg); }
 function houseAuto(it) {
-  if (it.auto === 'elec') return [['Prix', `${nf5.format(+S.cfg.elec_price_eur_kwh || 0)} € TTC / kWh`], ['Abonnement', `${nf2.format((+S.cfg.elec_subscription_eur_year || 0) / 12)} € TTC / mois`]];
-  if (it.auto === 'gas') return [['Prix', `${nf5.format(+S.cfg.gas_price_eur_kwh || 0)} € TTC / kWh`], ['Abonnement', `${nf2.format((+S.cfg.subscription_eur_year || 0) / 12)} € TTC / mois`]];
+  if (it.auto === 'elec') return [['Prix', `${nf5.format(tariff('elec').price)} € TTC / kWh`], ['Abonnement', `${nf2.format(tariff('elec').sub / 12)} € TTC / mois`]];
+  if (it.auto === 'gas') return [['Prix', `${nf5.format(tariff('gas').price)} € TTC / kWh`], ['Abonnement', `${nf2.format(tariff('gas').sub / 12)} € TTC / mois`]];
   return [];
 }
 async function renderHouse() {
@@ -939,6 +971,13 @@ async function elecSplit(from, to, days) {
     talon += t; big += bg; small += rest - bg; });
   return { base, talon, big, small, curveDays };
 }
+// Days missing inside the Linky history (Enedis never sent 13/07 - 11/08/2026).
+function elecHoles(from, to) {
+  const l = S.elecDaily.map(d => d.date), have = new Set(l); let n = 0;
+  if (!l.length) return 0;
+  for (const d = parseDate(from > l[0] ? from : l[0]), end = to < l[l.length - 1] ? to : l[l.length - 1]; isoDate(d) < end; d.setDate(d.getDate() + 1)) if (!have.has(isoDate(d))) n++;
+  return n;
+}
 async function renderUsage() {
   const p = usagePeriod(), em = energyModel(), lim = tomorrowIso(), to = p.to < lim ? p.to : lim;
   const first = [S.gasDaily[0]?.date, S.elecDaily[0]?.date].filter(Boolean).sort()[0] || todayIso();
@@ -952,15 +991,15 @@ async function renderUsage() {
     $('#usage-ring').hidden = true; $('#usage-list').innerHTML = '<p class="hint">Pas de données sur cette période.</p>'; return;
   }
   $('#usage-ring').hidden = false;
-  const B = gasBaseKwh(); let heat = 0, dhw = 0;
-  gas.forEach(d => { const w = Math.min(d.kwh, B); dhw += w; heat += d.kwh - w; });
+  const B = gasBaseKwh(); let heat = 0, dhw = 0, heatEur = 0, dhwEur = 0;
+  gas.forEach(d => { const w = Math.min(d.kwh, B); dhw += w; heat += d.kwh - w; const p = tariff('gas', d.date).price; dhwEur += w * p; heatEur += (d.kwh - w) * p; });
   const es = await elecSplit(p.from, to, elec), ek = elec.reduce((s, d) => s + d.kwh, 0);
   const days = new Set([...gas.map(d => d.date), ...elec.map(d => d.date)]).size;
-  const gp = +S.cfg.gas_price_eur_kwh || 0, ep = +S.cfg.elec_price_eur_kwh || 0, eur = S.usageUnit === 'eur';
-  const gSub = gas.length * subDay(), eSub = elec.length * elecSubDay();
+  const ec = costOf('elec', elec), ep = ek ? ec.energy / ek : 0, eur = S.usageUnit === 'eur';
+  const gSub = costOf('gas', gas).sub, eSub = ec.sub;
   const items = [
-    { name: 'Chauffage', tag: 'Gaz', kwh: heat, eur: heat * gp, color: css('--series-heat'), note: 'gaz au-delà de la consommation d’été' },
-    { name: 'Eau chaude et cuisson', tag: 'Gaz', kwh: dhw, eur: dhw * gp, color: css('--series-heat') + '70', note: `≈ ${nf1.format(B)} kWh / jour, comme en été` },
+    { name: 'Chauffage', tag: 'Gaz', kwh: heat, eur: heatEur, color: css('--series-heat'), note: 'gaz au-delà de la consommation d’été' },
+    { name: 'Eau chaude et cuisson', tag: 'Gaz', kwh: dhw, eur: dhwEur, color: css('--series-heat') + '70', note: `≈ ${nf1.format(B)} kWh / jour, comme en été` },
     ...(es ? [
       { name: 'Appareils toujours allumés', tag: 'Élec.', kwh: es.talon, eur: es.talon * ep, color: css('--series-elec'), note: `talon ${nf0.format(es.base)} W : frigo, box, veilles…` },
       { name: 'Gros appareils', tag: 'Élec.', kwh: es.big, eur: es.big * ep, color: css('--series-elec') + 'a0', note: 'four, plaques, lavage… (pics de plus de 800 W)' },
@@ -983,7 +1022,7 @@ async function renderUsage() {
   $('#usage-list').innerHTML = items.map(i => `<div class="usage-row"><i style="background:${i.color}"></i>
     <div><div class="n">${i.name}<em>${i.tag}</em></div><div class="s">${pct(val(i))} ${eur ? 'de la facture' : 'de l’énergie'} · ${i.note}</div></div>
     <div class="v">${fv(val(i))}</div></div>`).join('') +
-    `<p class="hint">${gas.length} j de gaz (${gas.filter(d => d.measured).length} mesurés GRDF) · ${elec.length} j d’électricité${es ? ` (${es.curveDays} avec la courbe 30 min, les autres répartis comme la moyenne)` : ''}. Répartition estimée : le gaz d’été sert de référence pour l’eau chaude et la cuisson, la courbe Linky sépare talon, gros appareils et petits usages.</p>`;
+    `<p class="hint">${gas.length} j de gaz (${gas.filter(d => d.measured).length} mesurés GRDF) · ${elec.length} j d’électricité${elecHoles(p.from, to) ? `, ${elecHoles(p.from, to)} j jamais transmis par Enedis (non comptés)` : ''}${es ? ` (${es.curveDays} avec la courbe 30 min, les autres répartis comme la moyenne)` : ''}. Répartition estimée : le gaz d’été sert de référence pour l’eau chaude et la cuisson, la courbe Linky sépare talon, gros appareils et petits usages.</p>`;
 }
 
 // Now view: electricity block (Linky data stop at yesterday).
@@ -995,15 +1034,15 @@ async function renderNowElec() {
   const el = elecMonth(), wk = S.elecDaily.slice(-7), avg = wk.reduce((s, d) => s + d.kwh, 0) / wk.length, base = await baseLoadW();
   $('#now-elec-title').textContent = last.date === isoDate(y) ? 'Électricité · hier' : `Électricité · ${fDay(last.date)}`;
   $('#now-elec').innerHTML = [
-    ['Consommation', fKwh(last.kwh), fEur(elecEur(last.kwh))],
-    ['Ce mois', fKwh(el.soFar), fEur(elecEur(el.soFar, el.mine.length))],
+    ['Consommation', fKwh(last.kwh), fEur(elecEur(last.kwh, last.date))],
+    ['Ce mois', fKwh(el.soFar), fEur(elecEur(el.soFar, todayIso(), el.mine.length))],
     ['Moyenne 7 j', fKwh(avg), fEur(elecEur(avg)) + ' / jour'],
     ['Talon', ok(base) ? nf0.format(base) + ' W' : '–', ok(base) ? `≈ ${fKwh(base * 24 / 1000)} / jour` : ''],
   ].map(([l, v, s]) => `<div class="tile"><div class="label">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
 }
 
 // Day view: Linky consumption per clock hour (sum of the two 30-min intervals).
-async function elecDayChart(a, b) {
+async function elecDayChart(a, b, date) {
   const keys = new Set([monthKey(a), monthKey(b - 1)]);
   const rows = (await Promise.all([...keys].map(getMonth))).flatMap(p => p.elec || []).filter(r => +r.ts >= a && +r.ts < b);
   const card = $('#day-elec-card');
@@ -1012,12 +1051,12 @@ async function elecDayChart(a, b) {
   const kwh = new Array(24).fill(null);
   rows.forEach(r => { const h = new Date(+r.ts).getHours(); kwh[h] = (kwh[h] || 0) + (+r.w) * 0.5 / 1000; });
   const total = kwh.reduce((s, v) => s + (v || 0), 0);
-  $('#day-elec-total').textContent = `${fKwh(total)} · ${fEur(elecEur(total))}`;
+  $('#day-elec-total').textContent = `${fKwh(total)} · ${fEur(elecEur(total, date))}`;
   const o = baseOpts(); o.interaction = { mode: 'index', intersect: false };
   o.scales.y.ticks.callback = v => nf1.format(v);
   applyRange(o.scales.y, niceRange([Math.max(0.2, ...kwh.map(v => v || 0)) * 1.15], 4, true));
   o.plugins.tooltip.callbacks = { title: it => `${pad(it[0].dataIndex)}h – ${pad(it[0].dataIndex + 1)}h`,
-    label: it => ` ${nf2.format(it.parsed.y)} kWh · ${fEur((it.parsed.y || 0) * (+S.cfg.elec_price_eur_kwh || 0))}` };
+    label: it => ` ${nf2.format(it.parsed.y)} kWh · ${fEur((it.parsed.y || 0) * tariff('elec', date).price)}` };
   put('c-day-elec', { type: 'bar', options: o, plugins: [crosshair], data: { labels: kwh.map((_, h) => h + 'h'), datasets: [
     { label: 'kWh', data: kwh, backgroundColor: css('--series-elec') + 'bb', borderRadius: { topLeft: 3, topRight: 3 }, borderSkipped: 'bottom',
       categoryPercentage: .9, barPercentage: .9 }] } });
@@ -1028,12 +1067,12 @@ function renderEstimate(em) {
   const monthDays = new Date(y, m + 1, 0).getDate(), today = now.getDate();
   const { mine, recent, kwhSoFar, kwhMonth } = gasMonth(em), nMes = mine.filter(d => d.measured).length, nEst = mine.length - nMes;
   const car = +S.cfg.car_kwh || 0;
-  const line = (l, kwh, days, note) => `<tr><td>${l}${note ? `<span class="note">${note}</span>` : ''}</td><td>${fKwh(kwh)}</td><td><b>${fEur(totalEur(kwh, days))}</b></td></tr>`;
+  const line = (l, kwh, days, note) => `<tr><td>${l}${note ? `<span class="note">${note}</span>` : ''}</td><td>${fKwh(kwh)}</td><td><b>${fEur(gasEur(kwh, todayIso(), days))}</b></td></tr>`;
   $('#estimate').innerHTML = `<table class="periods"><tr><th></th><th>Énergie</th><th>Coût</th></tr>
     ${line(`${now.toLocaleDateString('fr-FR', { month: 'long' }).replace(/^./, c => c.toUpperCase())} à ce jour`, kwhSoFar, today, [nMes ? `${nMes} j mesurés GRDF` : '', nEst ? `${nEst} j estimés` : ''].filter(Boolean).join(' · '))}
     ${ok(kwhMonth) ? line('Fin du mois', kwhMonth, monthDays, recent.length > 1 ? `rythme des ${recent.length} derniers jours` : 'rythme du dernier jour') : ''}
     ${car ? line('Contrat sur 1 an', car, 365, 'conso de référence') : ''}</table>
-    <p class="hint">Coût = gaz à ${nf5.format(+S.cfg.gas_price_eur_kwh || 0)} €/kWh${subDay() ? ` + abonnement ${nf2.format(+S.cfg.subscription_eur_year)} €/an (${fEur(subDay())}/jour)` : ''}. Jours mesurés par GRDF, sinon estimés à partir des heures de chauffe ; fin du mois au rythme des derniers jours.</p>`;
+    <p class="hint">Coût = gaz à ${priceTxt('gas')}. Jours mesurés par GRDF, sinon estimés à partir des heures de chauffe ; fin du mois au rythme des derniers jours.</p>`;
 }
 
 function renderMeter(em) {
@@ -1056,11 +1095,14 @@ function renderSettings() {
   const c = conn.get() || {};
   const f = $('#conn-form'); f.owner.value = c.owner || ''; f.repo.value = c.repo || 'Heat-Tracker-Data'; f.token.value = c.token || '';
   const g = $('#cfg-form'); g.boiler_kw.value = S.cfg.boiler_kw; g.load_pct.value = Math.round(S.cfg.load_factor * 100);
-  g.gas_price_eur_kwh.value = S.cfg.gas_price_eur_kwh; g.m3_to_kwh.value = S.cfg.m3_to_kwh;
-  g.subscription_eur_year.value = S.cfg.subscription_eur_year || ''; g.car_kwh.value = S.cfg.car_kwh || '';
-  g.elec_price_eur_kwh.value = S.cfg.elec_price_eur_kwh || ''; g.elec_subscription_eur_year.value = S.cfg.elec_subscription_eur_year || '';
+  const tg = tariff('gas'), te = tariff('elec'); g.gas_price_eur_kwh.value = tg.price; g.m3_to_kwh.value = S.cfg.m3_to_kwh;
+  g.subscription_eur_year.value = tg.sub || ''; g.car_kwh.value = S.cfg.car_kwh || '';
+  g.elec_price_eur_kwh.value = te.price || ''; g.elec_subscription_eur_year.value = te.sub || '';
   const al = { ...DEFAULT_CFG.alerts, ...(S.cfg.alerts || {}) }, af = $('#alert-form');
   Object.keys(DEFAULT_CFG.alerts).forEach(k => { af[k + '_on'].checked = !!al[k].on; af[k].value = al[k].value; }); g.use_calibration.checked = !!S.cfg.use_calibration;
+  $('#price-list').innerHTML = [['gas', 'Gaz'], ['elec', 'Électricité']].map(([k, n]) => { const l = S.cfg.tariffs?.[k] || []; return !l.length ? '' :
+    `<table class="periods"><tr><th>${n}</th><th>€ / kWh</th><th>Abo. € / an</th></tr>${[...l].reverse().map(t => `<tr><td>${fDayShort(t.from)}/${t.from.slice(0, 4)}</td><td>${t.approx ? '≈ ' : ''}${nf5.format(t.price)}</td><td>${t.sub_unsure ? '? ' : ''}${nf2.format(t.sub)}</td></tr>`).join('')}</table>`; }).join('')
+    + '<p class="hint">≈ lu sur le graphique ENGIE (± 0,0005 €). ? à confirmer sur le contrat.</p>';
   renderReminderList();
   const tf = $('#tuya-form'); tf.tuya_trial_expires.value = S.cfg.tuya_trial_expires || '';
   $('#tuya-status').textContent = tuyaLine(tuyaStatus());
@@ -1111,6 +1153,12 @@ function tuyaLine(t) {
   if (t.days === 0) return `L'abonnement Tuya expire aujourd'hui (${d}).`;
   return `L'abonnement Tuya expire le ${d}, dans ${t.days} jour${t.days > 1 ? 's' : ''}.`;
 }
+const daysAgo = n => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - n); return isoDate(d); };
+// Two periods of the same length, complete days only (today is still running): the last N days and the N days before.
+function comparePeriods(sel) {
+  const n = sel === 'season' ? Math.max(1, Math.round((parseDate(todayIso()) - parseDate(rangeStart(sel))) / DAY)) : +sel;
+  return { from: daysAgo(n), to: todayIso(), prev: daysAgo(2 * n) };
+}
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const reminders = () => (Array.isArray(S.cfg.reminders) ? S.cfg.reminders : []).filter(r => r && r.date && r.title);
 
@@ -1138,6 +1186,8 @@ function renderReminder() {
       <details${late ? ' open' : ''}><summary>Marche à suivre</summary><div class="howto">${TUYA_HOWTO}</div></details>
       <button class="btn small" type="button" data-goto-tuya>C'est fait : mettre à jour la date</button></div>`);
   }
+  if (gasPriceLate()) cards.push(`<div class="reminder"><h4>€ Prix du gaz de ${new Date().toLocaleDateString('fr-FR', { month: 'long' })} à mettre à jour</h4>
+      <div>Les coûts du mois utilisent encore ${nf5.format(tariff('gas').price)} €/kWh. Relève le nouveau prix dans l’appli ENGIE (« Historique prix gaz »), puis saisis-le dans Réglages, ou donne la capture à Claude avec l’export GRDF.</div></div>`);
   const today = todayIso();
   reminders().filter(x => x.date <= today).sort((a, b) => a.date.localeCompare(b.date)).forEach(x => {
     cards.push(`<div class="reminder"><h4>📌 ${esc(x.title)}</h4>${x.text ? `<div class="rem-text">${esc(x.text)}</div>` : ''}
@@ -1269,6 +1319,13 @@ function bind() {
       gas_price_eur_kwh: +f.gas_price_eur_kwh.value, m3_to_kwh: +f.m3_to_kwh.value, use_calibration: f.use_calibration.checked,
       subscription_eur_year: +f.subscription_eur_year.value || 0, car_kwh: +f.car_kwh.value || 0,
       elec_price_eur_kwh: +f.elec_price_eur_kwh.value || 0, elec_subscription_eur_year: +f.elec_subscription_eur_year.value || 0 };
+    // A changed price applies from the 1st of this month; earlier days keep theirs.
+    const from = todayIso().slice(0, 7) + '-01', tariffs = { ...(S.cfg.tariffs || {}) };
+    [['gas', cfg.gas_price_eur_kwh, cfg.subscription_eur_year], ['elec', cfg.elec_price_eur_kwh, cfg.elec_subscription_eur_year]].forEach(([k, price, sub]) => {
+      const cur = tariff(k); if (cur.price === price && cur.sub === sub) return;
+      const l = tariffs[k]?.length ? tariffs[k] : [{ from: '2000-01-01', price: cur.price, sub: cur.sub }];
+      tariffs[k] = [...l.filter(t => t.from !== from), { from, price, sub }].sort((x, y) => x.from.localeCompare(y.from)); });
+    cfg.tariffs = tariffs;
     try { await writeFile('config.json', JSON.stringify(cfg, null, 1) + '\n', 'settings: boiler & tariff'); S.cfg = cfg; toast('Réglages enregistrés.'); }
     catch (err) { toast(err.message, 5000); }
   });
