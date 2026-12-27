@@ -10,7 +10,7 @@ const DEFAULT_CFG = { boiler_kw: 24, load_factor: 0.6, gas_price_eur_kwh: 0.12, 
   use_calibration: true, tuya_trial_expires: '', reminders: [], subscription_eur_year: 0, car_kwh: 0, elec_price_eur_kwh: 0, elec_subscription_eur_year: 0,
   alerts: { low_in: { on: false, value: 15 }, high_in: { on: false, value: 24 }, long_heat: { on: false, value: 3 } }, mapping: { temp_in: '', temp_set: '', heating: '', heating_on_values: [] } };
 
-const S = { cfg: { ...DEFAULT_CFG }, state: {}, daily: [], meter: [], elecDaily: [], weatherDaily: [], gasDaily: [], energy: 'total', elecGroup: 'day', totalGroup: 'day', totalUnit: 'eur', usageMode: 'month', usageMonth: new Date(Date.now() - new Date().getTimezoneOffset() * 60e3).toISOString().slice(0, 7), usageUnit: 'eur', house: null, houseEdit: null, months: new Map(), charts: {},
+const S = { cfg: { ...DEFAULT_CFG }, state: {}, daily: [], meter: [], elecDaily: [], weatherDaily: [], gasDaily: [], energy: 'total', elecGroup: 'day', totalGroup: 'day', totalUnit: 'eur', barUnit: 'kwh', usageMode: 'month', usageMonth: new Date(Date.now() - new Date().getTimezoneOffset() * 60e3).toISOString().slice(0, 7), usageUnit: 'eur', house: null, houseEdit: null, months: new Map(), charts: {},
   view: 'now', histDays: '7', histOffset: 0, histMore: 0, consoDays: '30', group: 'day', dayDate: null };
 
 /* ------------------------------------------------------------------ formatting */
@@ -343,7 +343,7 @@ function legendHtml(items) { return items.map(([label, color, kind]) =>
 function drawLegends() {
   $$('[data-legend="temps"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur', css('--series-in')], ['Consigne', '', 1], ['Extérieur', css('--series-out')], ['Radiateurs (min/h)', css('--series-heat') + 'aa', 'band'], ['Eau chaude', css('--series-dhw'), 'band']])));
   $$('[data-legend="total"]').forEach(el => (el.innerHTML = legendHtml([['Gaz', css('--series-heat') + 'aa', 'band'], ['Électricité', css('--series-elec') + 'bb', 'band'], ['Extérieur moy.', css('--series-out')]])));
-  $$('[data-legend="elec"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur moy.', css('--series-in')], ['Extérieur moy.', css('--series-out')], ['Électricité (kWh)', css('--series-elec') + 'bb', 'band']])));
+  $$('[data-legend="elec"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur moy.', css('--series-in')], ['Extérieur moy.', css('--series-out')], ['Électricité', css('--series-elec') + 'bb', 'band']])));
   $$('[data-legend="conso"]').forEach(el => (el.innerHTML = legendHtml([['Mesuré GRDF', css('--series-heat') + 'aa', 'band'], ['Estimé', css('--series-heat') + '55', 'band'], ['Intérieur moy.', css('--series-in')], ['Ext. moyenne', css('--series-out')]])));
   $$('[data-legend="daily"]').forEach(el => (el.innerHTML = legendHtml([['Intérieur moy.', css('--series-in')], ['Consigne moy.', '', 1], ['Extérieur moy.', css('--series-out')], ['Chauffe (h)', css('--series-heat') + 'aa', 'band']])));
 }
@@ -605,6 +605,13 @@ function groupLabel(k, g) {
   return fDayShort(k);
 }
 
+// Unit of the gas and electricity bars (shared by both charts): updates the switch and the axis title, true when euros.
+function barUnit(id) {
+  const eur = S.barUnit === 'eur';
+  $$(`#${id}-unit button`).forEach(b => b.classList.toggle('on', b.dataset.u === S.barUnit));
+  $(`#${id}-axis`).textContent = eur ? '€' : 'kWh';
+  return eur;
+}
 function renderConso() {
   $('#conso-gas').hidden = S.energy !== 'gas'; $('#conso-elec').hidden = S.energy !== 'elec'; $('#conso-total').hidden = S.energy !== 'total';
   $$('#energy-seg button').forEach(b => b.classList.toggle('on', b.dataset.energy === S.energy));
@@ -630,17 +637,18 @@ function renderConso() {
     const ti = inBy.get(d.date); if (ok(ti)) { o.is += ti; o.in++; }
     if (d.measured) o.mes += d.kwh; else o.est += d.kwh;
     if (ok(d.t_out)) { o.ts += d.t_out; o.tn++; } groups.set(k, o); });
+  const eur = barUnit('conso'), val = k => { const g = groups.get(k); return eur ? g.eur : g.mes + g.est; };
   const keys = [...groups.keys()].sort();
   const o = baseOpts();
   o.scales.y.ticks.callback = v => nf0.format(v);
   const tr = tRange();
-  applyRange(o.scales.y, niceRange(keys.map(k => (groups.get(k).mes + groups.get(k).est) * 1.15), tr.n, true));
+  applyRange(o.scales.y, niceRange(keys.map(k => val(k) * 1.15), tr.n, true));
   o.scales.y1 = { position: 'right', grid: { display: false }, border: { display: false },
     ticks: { color: css('--series-out'), font: { size: 10 }, callback: v => v + '°' }, afterFit: s => (s.width = AXIS_W) };
   applyRange(o.scales.y1, tr);
   o.plugins.tooltip.callbacks = { label: it => { const g = groups.get(keys[it.dataIndex]);
     return it.dataset.yAxisID === 'y1' ? ` ${it.dataset.label} : ${fT(it.parsed.y)}`
-      : [` ${fKwh(it.parsed.y)} · ${fEur(g.eur)}`,
+      : [` ${fKwh(g.mes + g.est)} · ${fEur(g.eur)}`,
         ...(g.mes && g.est ? [` dont mesuré GRDF : ${fKwh(g.mes)}`, ` dont estimé : ${fKwh(g.est)}`] : [g.mes ? ' Mesuré GRDF' : ' Estimé']),
         ...(g.h ? [` Chauffe : ${fH(g.h)}`] : [])]; } };
   put('c-conso', { type: 'bar', options: o, plugins: [crosshair, barLabels(v => v > 0 ? nf0.format(v) : '')], data: { labels: keys.map(k => groupLabel(k, S.group)), datasets: [
@@ -648,8 +656,8 @@ function renderConso() {
       borderColor: css('--series-in'), backgroundColor: css('--series-in'), borderWidth: 2, pointRadius: keys.length > 40 ? 0 : 3, tension: 0.25, spanGaps: true },
     { type: 'line', label: 'Ext. moyenne', yAxisID: 'y1', order: 0, data: keys.map(k => { const g = groups.get(k); return g.tn ? g.ts / g.tn : null; }),
       borderColor: css('--series-out'), backgroundColor: css('--series-out'), borderWidth: 2, pointRadius: keys.length > 40 ? 0 : 3, tension: 0.25 },
-    { type: 'bar', label: 'kWh', yAxisID: 'y', order: 1,
-    data: keys.map(k => groups.get(k).mes + groups.get(k).est),
+    { type: 'bar', label: eur ? '€' : 'kWh', yAxisID: 'y', order: 1,
+    data: keys.map(val),
     backgroundColor: keys.map(k => css('--series-heat') + (groups.get(k).est ? '55' : 'aa')), borderRadius: { topLeft: 4, topRight: 4 },
     borderSkipped: 'bottom', maxBarThickness: 28, categoryPercentage: .8, barPercentage: .9 }] } });
   $('#conso-method').textContent = (nMes ? 'Barres pleines = consommation mesurée par le compteur (GRDF). Barres claires = jours pas encore transmis, estimés. ' : '') + (em.calibrated
@@ -736,20 +744,21 @@ async function renderElec() {
   S.elecDaily.filter(d => d.date >= from && (S.elecGroup !== 'day' || days.includes(d))).forEach(d => { const k = groupKey(d.date, S.elecGroup); const o = groups.get(k) || { kwh: 0, eur: 0, n: 0, ts: 0, tn: 0, is: 0, in: 0 }; o.kwh += d.kwh; o.eur += elecEur(d.kwh, d.date); o.n++;
     const t = outBy.get(d.date); if (ok(t)) { o.ts += t; o.tn++; }
     const ti = inBy.get(d.date); if (ok(ti)) { o.is += ti; o.in++; } groups.set(k, o); });
+  const eur = barUnit('elec'), val = k => eur ? groups.get(k).eur : groups.get(k).kwh;
   const keys = [...groups.keys()].sort(), o = baseOpts(), tr = tRange();
   o.scales.y.ticks.callback = v => nf0.format(v);
-  applyRange(o.scales.y, niceRange(keys.map(k => groups.get(k).kwh * 1.15), tr.n, true));
+  applyRange(o.scales.y, niceRange(keys.map(k => val(k) * 1.15), tr.n, true));
   o.scales.y1 = { position: 'right', grid: { display: false }, border: { display: false },
     ticks: { color: css('--series-out'), font: { size: 10 }, callback: v => v + '°' }, afterFit: s => (s.width = AXIS_W) };
   applyRange(o.scales.y1, tr);
   o.plugins.tooltip.callbacks = { label: it => { const g = groups.get(keys[it.dataIndex]);
-    return it.dataset.yAxisID === 'y1' ? ` ${it.dataset.label} : ${fT(it.parsed.y)}` : ` ${fKwh(it.parsed.y)} · ${fEur(g.eur)}`; } };
+    return it.dataset.yAxisID === 'y1' ? ` ${it.dataset.label} : ${fT(it.parsed.y)}` : ` ${fKwh(g.kwh)} · ${fEur(g.eur)}`; } };
   put('c-elec', { type: 'bar', options: o, plugins: [crosshair, barLabels(v => v > 0 ? (v < 100 ? nf1 : nf0).format(v) : '')], data: { labels: keys.map(k => groupLabel(k, S.elecGroup)), datasets: [
     { type: 'line', label: 'Intérieur moy.', yAxisID: 'y1', order: 0, data: keys.map(k => { const g = groups.get(k); return g.in ? g.is / g.in : null; }),
       borderColor: css('--series-in'), backgroundColor: css('--series-in'), borderWidth: 2, pointRadius: keys.length > 40 ? 0 : 3, tension: 0.25, spanGaps: true },
     { type: 'line', label: 'Extérieur moy.', yAxisID: 'y1', order: 0, data: keys.map(k => { const g = groups.get(k); return g.tn ? g.ts / g.tn : null; }),
       borderColor: css('--series-out'), backgroundColor: css('--series-out'), borderWidth: 2, pointRadius: keys.length > 40 ? 0 : 3, tension: 0.25 },
-    { type: 'bar', label: 'kWh', yAxisID: 'y', order: 1, data: keys.map(k => groups.get(k).kwh), backgroundColor: css('--series-elec') + 'bb',
+    { type: 'bar', label: eur ? '€' : 'kWh', yAxisID: 'y', order: 1, data: keys.map(val), backgroundColor: css('--series-elec') + 'bb',
       borderRadius: { topLeft: 4, topRight: 4 }, borderSkipped: 'bottom', maxBarThickness: 28, categoryPercentage: .8, barPercentage: .9 }] } });
 
   // Month estimate, electricity alone and gas + electricity.
@@ -1271,6 +1280,7 @@ function bind() {
   $$('#total-group button').forEach(b => b.addEventListener('click', () => {
     $$('#total-group button').forEach(x => x.classList.toggle('on', x === b)); S.totalGroup = b.dataset.g; renderTotal(); }));
   $$('#total-unit button').forEach(b => b.addEventListener('click', () => { S.totalUnit = b.dataset.u; renderTotal(); }));
+  $$('#elec-unit button, #conso-unit button').forEach(b => b.addEventListener('click', () => { S.barUnit = b.dataset.u; renderConso(); }));
   $$('#usage-mode button').forEach(b => b.addEventListener('click', () => { S.usageMode = b.dataset.m; renderUsage(); }));
   $$('#usage-unit button').forEach(b => b.addEventListener('click', () => { S.usageUnit = b.dataset.u; renderUsage(); }));
   const usageShift = k => { const [y, m] = S.usageMonth.split('-').map(Number);
